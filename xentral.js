@@ -24,11 +24,12 @@ function keysOf(o, depth = 1, pre = '') {
 
 // Einkaufspreis auf ein festes, kleines Format bringen (für den Zwischenspeicher)
 const ekForm = (e) => ({ supplier: { id: first(e, 'supplier.id', 'supplierId'), name: first(e, 'supplier.name') }, price: num(first(e, 'price', 'price.amount', 'purchasePrice')),
-  minimumQuantity: first(e, 'minimumQuantity', 'quantity', 'amountFrom', 'fromQuantity'), supplierProductNumber: first(e, 'supplierProductNumber', 'supplierArticleNumber', 'supplierNumber', 'orderNumber', 'productNumber'),
-  packagingUnit: first(e, 'packagingUnit', 'packageSize', 'vpe', 'orderUnit'), validFrom: first(e, 'validFrom'), validUntil: first(e, 'expiresAt', 'validUntil', 'validTo') });
+  minimumQuantity: first(e, 'fromQuantity', 'minimumQuantity', 'quantity', 'amountFrom', 'amount'), supplierProductNumber: first(e, 'supplierItemNumber', 'supplierProductNumber', 'supplierArticleNumber', 'orderNumber'),
+  packagingUnit: first(e, 'packageAmount', 'packagingUnit', 'packageSize', 'vpe'), validFrom: first(e, 'validFrom'), validUntil: first(e, 'expiresAt', 'validUntil', 'validTo') });
 const prodForm = (d) => ({ nr: str(d.number), nm: str(d.name), grp: str(first(d, 'category.name', 'categories.0.name', 'productGroup.name', 'articleGroup.name', 'category')), eh: str(first(d, 'unit', 'unitOfMeasurement', 'measurements.unit')),
   kg: num(first(d, 'measurements.weight', 'weight', 'netWeight', 'measurements.netWeight', 'measurements.weight.value')) || 0, sup: str(first(d, 'defaultSupplier.id', 'standardSupplier.id', 'supplier.id')),
-  lager: d.isStockItem ?? d.stockItem ?? d.isStock ?? null, inaktiv: !!(d.isDeactivated ?? d.deactivated ?? d.inactive), bom: !!(d.hasBillOfMaterials ?? d.isBillOfMaterials) });
+  lager: d.isStockItem ?? d.stockItem ?? d.isStock ?? null, inaktiv: !!(d.isDisabled ?? d.isDeactivated ?? d.inactive), bom: !!(d.hasBillOfMaterials ?? d.isBillOfMaterials),
+  keineWare: !!(d.isService || d.isServiceItem || d.isShippingCostsProduct || d.isFee || d.isDiscountProduct) });
 const STORNO = /cancel|storn|abgebrochen|deleted|gelöscht/i;
 const ERLEDIGT = /complet|abgeschlossen|erledigt|closed|cancel|storn|delivered|geliefert/i;
 const KEINE_WARE = /versand|fracht|transport|porto|verpackung|zuschlag|rabatt|gutschein|montage|dienstleistung/i;
@@ -165,22 +166,24 @@ async function abgleich({ url, token, heute = new Date(), lieferantenLT = {}, fo
   // 3) Artikel: Stammdaten, Lagerbestand, Einkaufspreise – nur Artikel mit Absatz oder offener Bestellung
   const pids = [...new Set([...proArt.keys(), ...bestellt.keys()])];
   const artikel = [], lieferantIds = new Set(), pc = cache.produkte || {};
-  const neuProd = {}, neuPreise = {}, neuLief = {};
+  const neuProd = {}, neuPreise = {}, neuLief = {}; let kategorienNeu = null;
   let ohneLager = 0, ohneEK = 0, i = 0, stockErr = null, ekErr = null, prodErr = null;
   // Sammelabfragen statt je Artikel: Einkaufspreise als Liste, Lager über die Lagerplätze. Klappt es nicht, wird je Artikel gefragt.
   const frischEK = (pid) => cache.preise?.[pid] && Date.now() - cache.preise[pid].t < 7 * 864e5;
   let sammelEK = null;
   if (pids.filter((pid) => !frischEK(pid)).length > 30) {
     fortschritt('Einkaufspreise als Liste lesen');
-    const alle = new Map(); let ok = true, n = 0;
-    for (let page = 1; page <= 200; page++) {
-      const rr = await x.req(`/api/v1/purchasePrices?page[number]=${page}&page[size]=1000`);
+    const alle = new Map(); let ok = true, n = 0, gr = 0;
+    for (const g of [1000, 500, 200, 100, 50]) { const t = await x.req(`/api/v1/purchasePrices?page[number]=1&page[size]=${g}`); if (t.ok) { gr = g; break; } if (t.status === 401 || t.status === 403) break; }
+    for (let page = 1; gr && page <= 2000; page++) {
+      const rr = await x.req(`/api/v1/purchasePrices?page[number]=${page}&page[size]=${gr}`);
       if (!rr.ok) { ok = page > 1; if (page === 1) schritt('Einkaufspreise als Liste', rr, 0, null, 'nicht möglich, es wird je Artikel gefragt'); break; }
       const d = listOf(rr.json); n += d.length;
       if (page === 1) { if (!d.some((e) => first(e, 'product.id', 'productId', 'article.id') != null)) { ok = false; schritt('Einkaufspreise als Liste', rr, d.length, d[0], 'ohne Artikel-Bezug, es wird je Artikel gefragt'); break; } schritt('Einkaufspreise als Liste', rr, null, d[0]); }
       for (const e of d) { const pid = str(first(e, 'product.id', 'productId', 'article.id')); if (!alle.has(pid)) alle.set(pid, []); alle.get(pid).push(e); }
-      if (d.length < 1000) break;
+      if (d.length < gr) break;
     }
+    if (!gr) { ok = false; schritt('Einkaufspreise als Liste', { status: 400 }, 0, null, 'keine Seitengröße angenommen, es wird je Artikel gefragt'); }
     if (ok) { sammelEK = alle; schritte[schritte.length - 1].anzahl = n; }
   }
   // Artikel-Stammdaten als Liste (je 100 auf einmal), nur wenn sie eine Artikelgruppe mitliefern
@@ -193,12 +196,34 @@ async function abgleich({ url, token, heute = new Date(), lieferantenLT = {}, fo
       const q = `perPage=100&filter[0][key]=id&filter[0][op]=in&` + teil.map((id) => `filter[0][value][]=${encodeURIComponent(id)}`).join('&');
       const rr = await x.req(`/api/v3/products?${q}`);
       const d = rr.ok ? listOf(rr.json) : [];
-      if (k === 0) {
-        const mitGruppe = d.some((e) => first(e, 'category.name', 'categories.0.name', 'productGroup.name', 'articleGroup.name'));
-        schritt('Artikel als Liste', rr, d.length, d[0], !rr.ok ? 'nicht möglich, es wird je Artikel gefragt' : mitGruppe ? `${Math.ceil(fehltProd.length / 100)} Abfragen statt ${fehltProd.length}` : 'ohne Artikelgruppe, es wird je Artikel gefragt');
-        if (!rr.ok || !mitGruppe) break;
-      }
+      if (k === 0) { schritt('Artikel als Liste', rr, d.length, d[0], !rr.ok ? 'nicht möglich, es wird je Artikel gefragt' : `${Math.ceil(fehltProd.length / 100)} Abfragen statt ${fehltProd.length}`); if (!rr.ok) break; }
       for (const e of d) sammelProd.set(str(e.id), prodForm(e));
+    }
+    // Artikelgruppe: die v3-Liste kennt sie nicht. Darum je Kategorie die Artikel holen (wenige Abfragen), sonst je Artikel (v1).
+    if (sammelProd.size) {
+      fortschritt('Artikelgruppen lesen');
+      const kc = cache.kategorien && Date.now() - cache.kategorien.t < 30 * 864e5 ? cache.kategorien : null;
+      let zuord = kc ? new Map(Object.entries(kc.d)) : null;
+      if (!zuord) {
+        const rk = await x.req('/api/v1/productsCategories');
+        const kat = listOf(rk.json);
+        if (rk.ok && kat.length) {
+          zuord = new Map();
+          const eltern = new Set(kat.map((c) => str(first(c, 'parent.id', 'parentId', 'parent'))).filter(Boolean));
+          // Unterkategorien zuletzt, damit die genaueste Gruppe gewinnt
+          for (const c of kat.sort((a, b) => eltern.has(str(b.id)) - eltern.has(str(a.id)))) {
+            const cnm = str(first(c, 'name', 'designation', 'title')); if (!cnm) continue;
+            for (let page = 1; page <= 20; page++) {
+              const rp = await x.req(`/api/v3/products?perPage=500&page=${page}&filter[0][key]=categories.id&filter[0][op]=equals&filter[0][value]=${encodeURIComponent(c.id)}`, { 'x-pagination': 'simple' });
+              if (!rp.ok) break; const d = listOf(rp.json); for (const e of d) zuord.set(str(e.id), cnm); if (d.length < 500) break;
+            }
+          }
+          schritt('Artikelgruppen (Kategorien)', rk, kat.length, kat[0], `${kat.length} Kategorien, ${zuord.size} Artikel zugeordnet`);
+          kategorienNeu = { t: Date.now(), d: Object.fromEntries(zuord) };
+        } else schritt('Artikelgruppen (Kategorien)', rk, 0, kat[0], 'Kategorien nicht lesbar, Gruppe wird je Artikel geholt');
+      } else kategorienNeu = kc;
+      if (zuord) for (const [pid, p] of sammelProd) { const g = zuord.get(pid); if (g) p.grp = g; else if (!p.grp) p.grp = 'ohne Artikelgruppe'; }
+      else for (const [pid, p] of sammelProd) if (!p.grp) sammelProd.delete(pid); // dann v1 je Artikel
     }
   }
   let sammelLager = null;
@@ -237,7 +262,7 @@ async function abgleich({ url, token, heute = new Date(), lieferantenLT = {}, fo
     if (p) neuProd[pid] = { t: pc[pid]?.d === p ? pc[pid].t : Date.now(), d: p };
     const basis = proArt.get(pid) || { nr: p?.nr || '', nm: p?.nm || '', hist: Array(12).fill(0), auf: [] };
     const nm = p?.nm || basis.nm, nr = p?.nr || basis.nr;
-    if (KEINE_WARE.test(nm) || p?.bom || p?.lager === false) continue; // Versand, Dienstleistung, Sets, nicht lagergeführt
+    if (KEINE_WARE.test(nm) || p?.bom || p?.keineWare || p?.lager === false) continue; // Versand, Dienstleistung, Sets, nicht lagergeführt
     // Lager
     let lager, res;
     if (sammelLager) { lager = sammelLager.get(pid) || 0; res = offenAuf.get(pid) || 0; }
@@ -266,8 +291,8 @@ async function abgleich({ url, token, heute = new Date(), lieferantenLT = {}, fo
     if (ek && !neuPreise[pid] && Date.now() - ek.t < 7 * 864e5) neuPreise[pid] = ek;
     const tag = heute.toISOString().slice(0, 10);
     const preise = el.map((e) => ({ sup: str(first(e, 'supplier.id', 'supplierId')), supName: str(first(e, 'supplier.name')), preis: num(first(e, 'price', 'price.amount', 'purchasePrice')),
-      ab: num(first(e, 'minimumQuantity', 'quantity', 'amountFrom', 'fromQuantity')) || 1, snr: str(first(e, 'supplierProductNumber', 'supplierArticleNumber', 'supplierNumber', 'orderNumber', 'productNumber')),
-      vpe: num(first(e, 'packagingUnit', 'packageSize', 'vpe', 'orderUnit')) || 1, from: str(first(e, 'validFrom')).slice(0, 10), to: str(first(e, 'expiresAt', 'validUntil', 'validTo')).slice(0, 10) }))
+      ab: num(first(e, 'fromQuantity', 'minimumQuantity', 'quantity', 'amountFrom', 'amount')) || 1, snr: str(first(e, 'supplierItemNumber', 'supplierProductNumber', 'supplierArticleNumber', 'orderNumber')),
+      vpe: num(first(e, 'packageAmount', 'packagingUnit', 'packageSize', 'vpe')) || 1, from: str(first(e, 'validFrom')).slice(0, 10), to: str(first(e, 'expiresAt', 'validUntil', 'validTo')).slice(0, 10) }))
       .filter((e) => e.sup && e.preis > 0 && (!e.from || e.from <= tag) && (!e.to || e.to >= tag));
     const jeSup = new Map();
     for (const e of preise.sort((a, b) => a.ab - b.ab)) { if (!jeSup.has(e.sup)) jeSup.set(e.sup, []); jeSup.get(e.sup).push(e); }
@@ -312,7 +337,7 @@ async function abgleich({ url, token, heute = new Date(), lieferantenLT = {}, fo
   return {
     artikel, lieferanten, bestellungen, schritte, aufrufe: x.calls,
     hinweise: [storniert ? `${storniert} stornierte Aufträge nicht gezählt` : '', ohneLager ? `${ohneLager} Artikel ohne Lagerbestand aus Xentral` : '', ohneEK ? `${ohneEK} Artikel ohne Einkaufspreis (Lieferant fehlt)` : ''].filter(Boolean),
-    cache: { positionen: neuCache, produkte: neuProd, preise: neuPreise, lieferanten: neuLief },
+    cache: { positionen: neuCache, produkte: neuProd, preise: neuPreise, lieferanten: neuLief, kategorien: kategorienNeu },
   };
 }
 
@@ -339,6 +364,8 @@ async function pruefen({ url, token }) {
     await probe('Einkaufspreise einzeln (v1)', `/api/v1/products/${encodeURIComponent(pid)}/purchasePrices`);
   }
   await probe('Artikel als Liste (v3, ohne Filter)', '/api/v3/products?perPage=5');
+  const pk = await probe('Kategorien (v1)', '/api/v1/productsCategories');
+  if (pk.d[0]?.id != null) await probe('Artikel einer Kategorie (v3)', `/api/v3/products?perPage=5&filter[0][key]=categories.id&filter[0][op]=equals&filter[0][value]=${encodeURIComponent(pk.d[0].id)}`);
   const wh = await probe('Lager (Warehouses)', '/api/v1/warehouses?page[number]=1&page[size]=50');
   const w = wh.d[0]?.id;
   if (w != null) {
