@@ -6,7 +6,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { abgleich } = require('./xentral');
+const { abgleich, pruefen } = require('./xentral');
 const { demoDaten, DEMO_VG } = require('./demo');
 
 const PORT = Number(process.env.PORT || 8500);
@@ -28,14 +28,14 @@ function readJson(file, fallback) { try { return JSON.parse(fs.readFileSync(file
 function writeJson(file, data) { const tmp = file + '.' + process.pid + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(data)); fs.renameSync(tmp, file); }
 
 // ---------- Abgleich mit Xentral (läuft im Hintergrund, Stand über /api/status)
-let lauf = null; // { start, stand }
+let lauf = null; // { start, stand, abbrechen }
 async function starteAbgleich(grund) {
   if (DEMO || lauf) return false;
   lauf = { start: new Date().toISOString(), stand: 'startet', grund };
   console.log(`Xentral-Abgleich gestartet (${grund})`);
   try {
     const alt = readJson(F.xentral, null);
-    const r = await abgleich({ url: XENTRAL_URL, token: XENTRAL_TOKEN, heute: new Date(), cache: readJson(F.cache, {}), fortschritt: (t) => { lauf.stand = t; } });
+    const r = await abgleich({ url: XENTRAL_URL, token: XENTRAL_TOKEN, heute: new Date(), cache: readJson(F.cache, {}), fortschritt: (t) => { lauf.stand = t; }, abbruch: () => lauf.abbrechen });
     if (r.fehler) {
       zaehle(r.aufrufe, { grund, dauer: Math.round((Date.now() - Date.parse(lauf.start)) / 1000), ok: false });
       writeJson(F.xentral, { ...(alt || {}), fehler: r.fehler, fehlerZeit: new Date().toISOString(), schritte: r.schritte });
@@ -50,7 +50,7 @@ async function starteAbgleich(grund) {
   } catch (e) {
     console.error(e);
     const alt = readJson(F.xentral, {}) || {};
-    writeJson(F.xentral, { ...alt, fehler: 'Abgleich abgebrochen: ' + e.message, fehlerZeit: new Date().toISOString() });
+    writeJson(F.xentral, { ...alt, fehler: e.message === 'abgebrochen' ? 'Letzter Abgleich wurde von Hand abgebrochen.' : 'Abgleich abgebrochen: ' + e.message, fehlerZeit: new Date().toISOString() });
   } finally { lauf = null; }
   return true;
 }
@@ -88,7 +88,7 @@ function daten() {
   const supIds = new Set(sup.map((s) => s.id));
   const bestellungen = (x.bestellungen || []).map((b) => ({ ...b, sup: supIds.has(b.supNr) ? b.supNr : '', pos: b.pos.map(([pid, q]) => [nrOf.get(pid) || pid, q]).filter(([nr]) => art.some((a) => a.nr === nr)) }));
   return { version: VERSION, demo: DEMO, heute: new Date().toISOString(), art, sup, bestellungen,
-    sync: DEMO ? null : { zeit: x.zeit || '', fehler: x.fehler || '', fehlerZeit: x.fehlerZeit || '', hinweise: x.hinweise || [], schritte: x.schritte || [], aufrufe: x.aufrufe || 0, dauer: x.dauer || 0, monat: abfragen().monate[new Date().toISOString().slice(0, 7)] || 0, abfragen: (() => { const z = abfragen(); return { monate: z.monate, laeufe: z.laeufe.slice(-30).reverse() }; })(), auto: AUTO(), uhr: SYNC_UHR, laeuft: lauf ? lauf.stand : '' },
+    sync: DEMO ? null : { zeit: x.zeit || '', fehler: x.fehler || '', fehlerZeit: x.fehlerZeit || '', hinweise: x.hinweise || [], schritte: x.schritte || [], aufrufe: x.aufrufe || 0, dauer: x.dauer || 0, monat: abfragen().monate[new Date().toISOString().slice(0, 7)] || 0, abfragen: (() => { const z = abfragen(); return { monate: z.monate, laeufe: z.laeufe.slice(-30).reverse() }; })(), auto: AUTO(), uhr: SYNC_UHR, pruefung: readJson(path.join(DATA_DIR, 'pruefung.json'), null), laeuft: lauf ? lauf.stand : '' },
     zustand: readJson(F.zustand, null), demoVg: DEMO ? DEMO_VG : null };
 }
 
@@ -140,6 +140,14 @@ async function handle(req, res) {
     if (DEMO) return send(res, 400, { error: 'Kein Xentral-Token eingetragen (Demo-Betrieb).' });
     if (lauf) return send(res, 200, { ok: true, laeuft: lauf.stand });
     starteAbgleich('Knopf'); return send(res, 200, { ok: true, laeuft: 'startet' });
+  }
+  if (p === '/api/abbrechen' && req.method === 'POST') { if (lauf) lauf.abbrechen = true; return send(res, 200, { ok: true }); }
+  if (p === '/api/pruefen' && req.method === 'POST') {
+    if (DEMO) return send(res, 400, { error: 'Kein Xentral-Token eingetragen.' });
+    if (lauf) return send(res, 400, { error: 'Bitte warten, bis der Abgleich fertig ist, oder ihn abbrechen.' });
+    const r = await pruefen({ url: XENTRAL_URL, token: XENTRAL_TOKEN });
+    zaehle(r.aufrufe, { grund: 'Prüfung', ok: true });
+    writeJson(path.join(DATA_DIR, 'pruefung.json'), r); return send(res, 200, r);
   }
   if (p === '/api/zustand' && req.method === 'PUT') {
     const b = await readBody(req);

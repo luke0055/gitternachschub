@@ -39,6 +39,7 @@ class Xentral {
     this.calls = 0; this.minGap = Math.ceil(60000 / (Number(process.env.XENTRAL_PRO_MINUTE) || 60)); this.last = 0;
   }
   async req(path, extraHeaders = {}) {
+    if (this.abbruch && this.abbruch()) throw new Error('abgebrochen');
     for (let versuch = 0; versuch < 6; versuch++) {
       const warte = this.last + this.minGap - Date.now(); if (warte > 0) await sleep(warte);
       this.last = Date.now(); this.calls++;
@@ -57,8 +58,8 @@ class Xentral {
 const listOf = (j) => (Array.isArray(j) ? j : Array.isArray(j?.data) ? j.data : []);
 
 // Haupt-Abgleich. info.schritte sammelt den Prüfbericht, fortschritt(text) meldet den Stand.
-async function abgleich({ url, token, heute = new Date(), lieferantenLT = {}, fortschritt = () => {}, cache = {} }) {
-  const x = new Xentral({ url, token });
+async function abgleich({ url, token, heute = new Date(), lieferantenLT = {}, fortschritt = () => {}, cache = {}, abbruch = null }) {
+  const x = new Xentral({ url, token }); x.abbruch = abbruch;
   const melde = fortschritt; fortschritt = (t) => melde(`${t} · bisher ${x.calls} Abfragen`);
   const schritte = [];
   const schritt = (name, r, n, sample, hinweis) => schritte.push({ name, status: r?.status ?? null, anzahl: n ?? null, felder: sample ? keysOf(sample, 2) : [], hinweis: hinweis || '' });
@@ -315,4 +316,37 @@ async function abgleich({ url, token, heute = new Date(), lieferantenLT = {}, fo
   };
 }
 
-module.exports = { abgleich, keysOf };
+// Kurzprüfung der Sammelwege: je Weg eine Abfrage, Ergebnis mit HTTP-Status, Anzahl, Feldnamen und Fehlertext (ohne Inhalte)
+async function pruefen({ url, token }) {
+  const x = new Xentral({ url, token }); x.minGap = 1100;
+  const out = [];
+  const probe = async (name, path, h) => {
+    const r = await x.req(path, h);
+    const d = listOf(r.json), one = d[0] || (r.json?.data && !Array.isArray(r.json.data) ? r.json.data : null);
+    const fehler = !r.ok ? String(r.json?.title || r.json?.message || r.json?.detail || r.json?.error || '').slice(0, 200) : '';
+    out.push({ name, pfad: path.split('?')[0], status: r.status, anzahl: d.length, felder: one ? keysOf(one, 2) : (r.json && typeof r.json === 'object' ? Object.keys(r.json).slice(0, 20) : []), fehler });
+    return { r, d };
+  };
+  const so = await probe('Aufträge', '/api/v3/salesOrders?perPage=1&page=1&include=lineItems', { 'x-pagination': 'simple' });
+  const pid = so.d[0]?.lineItems?.find((l) => l.product?.id)?.product?.id;
+  await probe('Einkaufspreise als Liste (v1)', '/api/v1/purchasePrices?page[number]=1&page[size]=5');
+  await probe('Einkaufspreise als Liste (v1, ohne page)', '/api/v1/purchasePrices');
+  if (pid) {
+    await probe('Artikel als Liste (v3, Filter id)', `/api/v3/products?perPage=5&filter[0][key]=id&filter[0][op]=in&filter[0][value][]=${encodeURIComponent(pid)}`);
+    await probe('Artikel als Liste (v3, Filter id equals)', `/api/v3/products?perPage=5&filter[0][key]=id&filter[0][op]=equals&filter[0][value]=${encodeURIComponent(pid)}`);
+    await probe('Artikel einzeln (v1)', `/api/v1/products/${encodeURIComponent(pid)}`);
+    await probe('Lager einzeln (v1 stocks)', `/api/v1/products/${encodeURIComponent(pid)}/stocks`);
+    await probe('Einkaufspreise einzeln (v1)', `/api/v1/products/${encodeURIComponent(pid)}/purchasePrices`);
+  }
+  await probe('Artikel als Liste (v3, ohne Filter)', '/api/v3/products?perPage=5');
+  const wh = await probe('Lager (Warehouses)', '/api/v1/warehouses?page[number]=1&page[size]=50');
+  const w = wh.d[0]?.id;
+  if (w != null) {
+    const sl = await probe('Lagerplätze', `/api/v1/warehouses/${encodeURIComponent(w)}/storageLocations?page[number]=1&page[size]=5`);
+    const l = sl.d[0]?.id;
+    if (l != null) await probe('Bestand je Lagerplatz (v2)', `/api/v2/warehouses/${encodeURIComponent(w)}/storageLocations/${encodeURIComponent(l)}/items`);
+  }
+  return { zeit: new Date().toISOString(), aufrufe: x.calls, schritte: out };
+}
+
+module.exports = { abgleich, keysOf, pruefen };
