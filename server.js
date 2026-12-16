@@ -108,14 +108,9 @@ function updateInfo() {
 }
 
 // ---------- Hilfen
-const send = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
+const send = (res, code, obj, extra = {}) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...extra }); res.end(JSON.stringify(obj)); };
 const readBody = (req) => new Promise((ok, fail) => { let b = ''; req.on('data', (c) => { b += c; if (b.length > 5e6) req.destroy(); }); req.on('end', () => { try { ok(b ? JSON.parse(b) : {}); } catch (e) { fail(e); } }); req.on('error', fail); });
-function authorized(req) {
-  if (!APP_PASSWORD) return true;
-  const h = req.headers.authorization || ''; if (!h.startsWith('Basic ')) return false;
-  const pw = Buffer.from(h.slice(6), 'base64').toString().split(':').slice(1).join(':');
-  const a = Buffer.from(pw), b = Buffer.from(APP_PASSWORD); return a.length === b.length && crypto.timingSafeEqual(a, b);
-}
+const AUTH = require('./auth.js')({ dataDir: DATA_DIR, appPassword: APP_PASSWORD, send: (...a) => send(...a), readBody: (r) => readBody(r) });
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.json': 'application/json' };
 function serveFile(res, file) {
   const rel = path.relative(PUBLIC_DIR, file);
@@ -133,20 +128,24 @@ async function handle(req, res) {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname.replace(/\/+$/, '') || '/';
   if (p === '/health') return send(res, 200, { ok: true, version: VERSION });
-  if (!authorized(req)) { res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="GitterNachschub", charset="UTF-8"' }); return res.end('Anmeldung nötig'); }
+  if (await AUTH.routen(req, res, p)) return;
+  const ME = AUTH.ich(req);
+  const nurAdmin = () => { if (ME.admin) return false; send(res, 403, { error: 'Nur für Admins' }); return true; };
 
   if (p === '/api/daten.js' && req.method === 'GET') {
     res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
-    return res.end('window.GN=' + JSON.stringify(daten()).replace(/</g, '\\u003c') + ';');
+    return res.end('window.GN=' + JSON.stringify({ ...daten(), ich: ME }).replace(/</g, '\\u003c') + ';');
   }
   if (p === '/api/status' && req.method === 'GET') { const x = DEMO ? {} : readJson(F.xentral, {}) || {}; return send(res, 200, { demo: DEMO, laeuft: lauf ? laufText() : '', zeit: x.zeit || '', fehler: x.fehler || '' }); }
   if (p === '/api/abgleich' && req.method === 'POST') {
+    if (nurAdmin()) return;
     if (DEMO) return send(res, 400, { error: 'Kein Xentral-Token eingetragen (Demo-Betrieb).' });
     if (lauf) return send(res, 200, { ok: true, laeuft: lauf.stand });
     starteAbgleich('Knopf'); return send(res, 200, { ok: true, laeuft: 'startet' });
   }
   if (p === '/api/abbrechen' && req.method === 'POST') { if (lauf) lauf.abbrechen = true; return send(res, 200, { ok: true }); }
   if (p === '/api/pruefen' && req.method === 'POST') {
+    if (nurAdmin()) return;
     if (DEMO) return send(res, 400, { error: 'Kein Xentral-Token eingetragen.' });
     if (lauf) return send(res, 400, { error: 'Bitte warten, bis der Abgleich fertig ist, oder ihn abbrechen.' });
     const r = await pruefen({ url: XENTRAL_URL, token: XENTRAL_TOKEN });
@@ -159,7 +158,7 @@ async function handle(req, res) {
     const s = JSON.stringify(b); if (s.length > 3e6) return send(res, 400, { error: 'Zu groß' });
     writeJson(F.zustand, b); return send(res, 200, { ok: true });
   }
-  if (p === '/api/zustand' && req.method === 'DELETE') { try { fs.unlinkSync(F.zustand); } catch {} return send(res, 200, { ok: true }); }
+  if (p === '/api/zustand' && req.method === 'DELETE') { if (nurAdmin()) return; try { fs.unlinkSync(F.zustand); } catch {} return send(res, 200, { ok: true }); }
   const ml = p.match(/^\/api\/lieferant\/([^/]+)$/);
   if (ml && req.method === 'PUT') {
     const id = decodeURIComponent(ml[1]), b = await readBody(req), all = readJson(F.lief, {}), e = all[id] || {};
@@ -168,6 +167,7 @@ async function handle(req, res) {
     all[id] = e; writeJson(F.lief, all); return send(res, 200, { ok: true });
   }
   if (p === '/api/einstellungen' && req.method === 'PUT') {
+    if (nurAdmin()) return;
     const b = await readBody(req), e = EINST();
     if (['aus', 'woche', 'werktags'].includes(b.auto)) e.auto = b.auto;
     if (b.max != null && Number.isFinite(Number(b.max)) && Number(b.max) >= 0) e.max = Math.round(Number(b.max));
@@ -175,6 +175,7 @@ async function handle(req, res) {
   }
   if (p === '/api/update' && req.method === 'GET') return send(res, 200, updateInfo());
   if (p === '/api/update' && req.method === 'POST') {
+    if (nurAdmin()) return;
     const b = await readBody(req); fs.mkdirSync(UPD_DIR, { recursive: true });
     fs.writeFileSync(path.join(UPD_DIR, 'request'), b.mode === 'update' ? 'update' : 'check'); return send(res, 200, updateInfo());
   }
@@ -184,4 +185,4 @@ async function handle(req, res) {
 }
 
 http.createServer((req, res) => { handle(req, res).catch((e) => { console.error(e); if (!res.headersSent) send(res, 400, { error: e.message }); }); })
-  .listen(PORT, () => console.log(`GitterNachschub ${VERSION} läuft auf http://localhost:${PORT} ${DEMO ? '(Demo, kein XENTRAL_TOKEN)' : '→ ' + XENTRAL_URL}${APP_PASSWORD ? '' : ' – ohne Anmeldung (nur im Firmennetz)'}`));
+  .listen(PORT, () => console.log(`GitterNachschub ${VERSION} läuft auf http://localhost:${PORT} ${DEMO ? '(Demo, kein XENTRAL_TOKEN)' : '→ ' + XENTRAL_URL}${AUTH.offen() ? ' – ohne Anmeldung (noch keine Benutzer)' : ''}`));

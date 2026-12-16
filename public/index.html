@@ -56,6 +56,7 @@ h1{font-size:24px;font-weight:600;letter-spacing:-.015em;margin:0;line-height:1.
 .btn.pri{background:var(--accent);color:var(--accent-ink)}
 .btn.pri:hover{opacity:.86}
 .btn.sm{height:30px;padding:0 12px;font-size:13px}
+.gsuche{position:relative}.gsuche input{height:32px;width:180px;padding:0 10px;border:1px solid var(--control);border-radius:3px;background:var(--surface);color:var(--text);font:inherit;font-size:13px}
 .lnk{background:none;border:0;padding:0;font:inherit;color:inherit;text-decoration:underline;cursor:pointer}
 .btn[disabled]{opacity:.4;cursor:default}
 .btn svg{width:15px;height:15px;stroke-width:1.6}
@@ -556,9 +557,9 @@ details summary{cursor:pointer}
 <header class="top">
  <div class="mark"><svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="6" fill="currentColor"/><path d="M8.3 5v14M15.7 5v14M5 8.3h14M5 15.7h14" stroke="var(--surface)" stroke-width="1.6"/><path d="M15.7 15.7l3.3 3.3" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round"/></svg><b>GitterNachschub</b></div>
  <nav class="tnav" id="nav"></nav>
- <div class="tright"><span class="m s" id="who"></span><a class="btn sm pri" href="#vorschlaege">Bestellung vorbereiten</a></div>
+ <div class="tright"><div class="gsuche"><input id="gsuche" type="search" placeholder="Artikel suchen" autocomplete="off" aria-label="Artikel suchen"></div><span class="m s" id="who"></span><a class="btn sm pri" href="#vorschlaege">Bestellung vorbereiten</a></div>
 </header>
-<div class="sub"><span>IBS GesmbH · Hauptlager</span><span id="syncinfo"></span><span class="sp"></span><span id="verinfo"></span></div>
+<div class="sub"><span>IBS GesmbH · Hauptlager</span><span id="syncinfo"></span><span id="ginfo"></span><span class="sp"></span><span id="verinfo"></span></div>
 <div class="shell"><aside class="side" id="side"><nav id="supnav"></nav></aside>
  <main class="canvas" id="view"></main>
 </div>
@@ -579,13 +580,18 @@ const SUP=GN.sup.map(s=>({...s}));
 const TINT=['#e4e7ec','#dcefe9','#e2efdc','#f3ead8','#ebe3f5','#f1e4e4','#e3ebf3'];
 SUP.forEach((s,i)=>s.t=TINT[i%TINT.length]);
 // Großaufträge: je Artikel aus den Auftragspositionen (Einzelauftrag ≥ 2× übliche Auftragsgröße, Schwelle unten wählbar)
-const BIG=GN.art.flatMap(a=>(a.big||[]).map(b=>({nr:a.nr,...b,au:b.au+(GN.art.some(x=>x!==a&&(x.big||[]).some(y=>y.au===b.au))?' · '+a.nr:'')})));
-const ART=GN.art.map(a=>({...a,hist:[...a.hist],offers:a.offers.map(o=>({...o}))}));
+const AUS=(GN.zustand&&GN.zustand.aus)||{art:{},grp:{}};AUS.art=AUS.art||{};AUS.grp=AUS.grp||{};
+const istAus=a=>!!(AUS.art[a.nr]||AUS.grp[a.grp]);
+const ALLE=GN.art;
+const BIG=GN.art.filter(a=>!istAus(a)).flatMap(a=>(a.big||[]).map(b=>({nr:a.nr,...b,au:b.au+(GN.art.some(x=>x!==a&&(x.big||[]).some(y=>y.au===b.au))?' · '+a.nr:'')})));
+const ARTV=GN.art.filter(a=>!istAus(a)).map(a=>({...a,hist:[...a.hist],offers:a.offers.map(o=>({...o}))}));
+let ART=ARTV;
 for(const a of ART){const o=a.offers[0];Object.assign(a,{sup:o.sup,snr:o.snr,preis:o.preis,moq:o.moq,vpe:o.vpe,staf:o.staf})}
 const GROUPS=[...new Set(ART.map(a=>a.grp))].sort((a,b)=>a.localeCompare(b,'de'));
 const DEF={mode:'l3',von:1,bis:3,hz:3,pp:15,gf:5,gauto:true,rh:14};
 let S={opt:{...DEF},qty:{},off:{},ang:{},vg:null,filter:'alle',q:'',showMit:{},big:{},pz:{},boards:null,board:null,grp:'',supSel:{}};
 {const s=GN.zustand;if(s)S={...S,...s,opt:{...DEF,...s.opt},filter:'alle',q:''}}
+S.aus=AUS;
 if(!S.boards)S.boards=GN.demo?[
  {id:'b1',nm:'Zaun-Saison',groups:['Doppelstabmatten','Pfosten & Tore'],arts:['500010']},
  {id:'b2',nm:'Pressroste',groups:['Pressroste'],arts:['500022']},
@@ -606,7 +612,7 @@ const eur=n=>{const f=n>=1000||Number.isInteger(n)?0:2;return '€ '+n.toLocaleS
 const n0=n=>Math.round(n).toLocaleString('de-DE');
 const n1=n=>n.toLocaleString('de-DE',{maximumFractionDigits:1});
 const supOf=id=>SUP.find(s=>s.id===id);
-const artOf=nr=>ART.find(a=>a.nr===nr);
+const artOf=nr=>ART.find(a=>a.nr===nr)||ARTV.find(a=>a.nr===nr);
 const addD=(d,n)=>{const x=new Date(d);x.setDate(x.getDate()+n);return x};
 const dkurz=d=>d.getDate()+'.'+(d.getMonth()+1)+'.';
 const dstr=d=>d.toLocaleDateString('de-AT',{day:'2-digit',month:'2-digit',year:'numeric'});
@@ -712,7 +718,7 @@ function vDash(){
  const wertSt=k=>rs.filter(r=>r.c.status===k).reduce((x,r)=>x+(r.c.vor?r.c.vor*r.c.preisFuer(r.c.vor):0),0);
  const wk=wertSt('krit'),wb=wertSt('best'),wm=wertSt('mit'),wt=wk+wb+wm||1;
  const tq=dashQ.trim().toLowerCase();
- const list=offen.filter(r=>(dashTab==='alle'||r.c.status===dashTab)&&(!tq||(r.a.nm+r.a.nr+supOf(r.a.sup).nm).toLowerCase().includes(tq))).sort((x,y)=>x.c.reich-y.c.reich);
+ const list=offen.filter(r=>(dashTab==='alle'||r.c.status===dashTab)&&(!tq||passt(r.a,tq))).sort((x,y)=>x.c.reich-y.c.reich);
  const cntT=k=>offen.filter(r=>k==='alle'||r.c.status===k).length;
  const sel=rs.filter(r=>r.on&&r.q>0),selW=sel.reduce((x,r)=>x+r.q*r.c.preisFuer(r.q),0),selS=new Set(sel.map(r=>r.a.sup)).size;
  // links unten: Bestellwert je Lieferant
@@ -841,7 +847,7 @@ function vVor(){
  let any=false;
  for(const g of gs){
   if(supFilter&&g.s.id!==supFilter)continue;
-  let it=g.it.filter(r=>(f==='alle'||r.c.status===f)&&(!q||(r.a.nm+r.a.nr+r.a.snr).toLowerCase().includes(q)));
+  let it=g.it.filter(r=>(f==='alle'||r.c.status===f)&&(!q||passt(r.a,q)));
   if(!it.length)continue;any=true;
   it.sort((x,y)=>x.c.reich-y.c.reich);
   const hideMit=f==='alle'&&!S.showMit[g.s.id],versteckt=hideMit?it.filter(r=>r.c.status==='mit'&&!r.on).length:0;
@@ -979,7 +985,7 @@ function xBest(){const L=GN.bestellungen||[];if(!L.length)return GN.demo?'':`<p 
 // Kopfzeile: Abgleich-Stand, Version
 function kopf(){const y=GN.sync;
  $('syncinfo').innerHTML=GN.demo?'Beispieldaten · kein Xentral-Token':y.laeuft?`<i class="live"></i>Xentral-Abgleich läuft: ${esc(y.laeuft)}<button class="lnk" data-abbr style="margin-left:10px">abbrechen</button>`:y.fehler?`<span class="neg">Xentral: ${esc(y.fehler)}</span>`:y.zeit?`<i class="live"></i>Xentral-Abgleich ${new Date(y.zeit).toLocaleString('de-AT',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}`:'noch kein Xentral-Abgleich';
- $('verinfo').textContent='Version '+GN.version;
+ $('verinfo').innerHTML=(GN.ich&&!GN.ich.offen?esc(GN.ich.anzeige)+' · <a href="/logout" style="color:inherit">Abmelden</a> · ':'')+'Version '+esc(GN.version);
  if(y&&y.laeuft)warteAufAbgleich()}
 let wartet=false;
 function warteAufAbgleich(){if(wartet)return;wartet=true;const t=setInterval(()=>fetch('/api/status').then(r=>r.json()).then(st=>{if(st.laeuft){$('syncinfo').innerHTML=`<i class="live"></i>Xentral-Abgleich läuft: ${esc(st.laeuft)}<button class="lnk" data-abbr style="margin-left:10px">abbrechen</button>`;const lz=document.querySelector('#lauf');if(lz)lz.textContent='läuft gerade: '+st.laeuft;return}clearInterval(t);location.reload()}).catch(()=>{}),3000)}
@@ -1008,8 +1014,13 @@ function vSet(){
  <div class="setrow"><div><h2>Xentral</h2><p>${GN.demo?'Kein Token eingetragen: GitterNachschub zeigt Beispieldaten. Token und Instanz stehen in der Datei <b>.env</b> am Server (XENTRAL_ID, XENTRAL_TOKEN), danach den Container neu starten.':'Abgleich auf Knopfdruck oder automatisch (Einstellung rechts). Gelesen werden Aufträge der letzten 12 Monate, offene Bestellungen, Artikel, Lager, Einkaufspreise und Lieferanten.'}</p>
   ${GN.demo?'':`<p style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap">${GN.sync.laeuft?`<button class="btn sm" id="abbr">Abgleich abbrechen</button>`:`<button class="btn sm" id="sync">Jetzt abgleichen</button><button class="btn sm" id="pruef">Verbindung prüfen</button>`}</p><p class="m s">„Verbindung prüfen“ braucht nur etwa 12 Abfragen und zeigt, welche Wege Xentral erlaubt.</p>`}</div>
   <div class="panel">${GN.demo?SCOPES.map(([c,t,k])=>`<div class="scp"><code>${c}</code><span>${t}</span><em class="${k==='nötig'?'need':''}">${k}</em></div>`).join(''):pruef()}</div></div>
- <div class="setrow"><div><h2>Updates</h2><p>Neue Versionen kommen von GitHub (Branch „stabil“). Vor jedem Update werden die Daten gesichert.</p></div><div class="panel" id="upd"><div class="fld"><span>Lade …</span></div></div></div>`;
- updBox();
+ <div class="setrow"><div><h2>Ausgeblendete Artikel</h2><p>Gilt für alle Benutzer.</p></div><div class="panel">${ausBox()}</div></div>
+ ${GN.ich.admin?`<div class="setrow"><div><h2>Benutzer</h2><p>${GN.ich.offen?'Noch keine Benutzer: das Tool ist für alle im Netz offen. Der erste Benutzer, den du anlegst, wird Admin, danach ist eine Anmeldung nötig.':'Admins sehen Benutzer, Updates und die Xentral-Einstellungen.'}</p></div><div class="panel" id="benutzer"><div class="fld"><span>Lade …</span></div></div></div>`:''}
+ ${GN.ich.offen?'':`<div class="setrow"><div><h2>Mein Konto</h2><p>Angemeldet als ${esc(GN.ich.anzeige)} (${esc(GN.ich.name)}).</p></div><div class="panel"><form class="fld" id="pwform"><b>Passwort ändern</b><span style="display:flex;gap:8px;flex-wrap:wrap"><input type="password" id="pwalt" placeholder="altes Passwort" autocomplete="current-password" class="lfin"><input type="password" id="pwneu" placeholder="neues Passwort (mind. 6)" autocomplete="new-password" class="lfin"></span><button class="btn sm">Ändern</button></form></div></div>`}
+ ${!GN.ich.admin?'':`<div class="setrow"><div><h2>Updates</h2><p>Neue Versionen kommen von GitHub (Branch „stabil“). Vor jedem Update werden die Daten gesichert.</p></div><div class="panel" id="upd"><div class="fld"><span>Lade …</span></div></div></div>`}`;
+ updBox();benBox();
+ const pf=$('pwform');if(pf)pf.onsubmit=e=>{e.preventDefault();fetch('/api/passwort',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({alt:$('pwalt').value,neu:$('pwneu').value})}).then(r=>r.json()).then(r=>{if(r.error)toast(r.error);else{toast('Passwort geändert.');pf.reset()}})};
+ if(!GN.ich.admin)for(const id of ['auto','maxa','sync','pruef','reset'])if($(id))$(id).disabled=true;
 }
 
 // ---------- Artikel
@@ -1018,7 +1029,7 @@ function openArt(nr){
  const vals=[...a.hist,...Array(nf).fill(c.mon)],raw=Math.max(...vals,1);
  const stp=raw>100?50:raw>20?10:5,top=Math.ceil(raw/stp)*stp,ticks=[0,top/2,top],inF=i=>F.w.some(w=>w.i===i);
  const lbl=[...MON,...HZM.slice(1,nf+1).map(m=>m.slice(0,3))];
- $('drawer').innerHTML=`<div class="dh">${who(s,34)}<div style="flex:1"><h2>${esc(a.nm)}</h2><div class="m s">${a.nr} · ${esc(a.grp)} · Lieferanten-Nr. ${esc(a.snr)} · ${esc(s.nm)}</div></div><button class="btn sm" id="dclose" aria-label="Schließen">${ic('x')}</button></div>
+ $('drawer').innerHTML=`<div class="dh">${who(s,34)}<div style="flex:1"><h2>${esc(a.nm)}</h2><div class="m s">${a.nr} · ${esc(a.grp)} · Lieferanten-Nr. ${esc(a.snr)} · ${esc(s.nm)}</div><div class="m s" style="margin-top:4px"><button class="lnk" data-aus="art|${esc(a.nr)}">Artikel ausblenden</button> · <button class="lnk" data-aus="grp|${esc(a.grp)}">ganze Gruppe ${esc(a.grp)} ausblenden</button></div></div><button class="btn sm" id="dclose" aria-label="Schließen">${ic('x')}</button></div>
  <div class="db">
   <p style="margin:0"><span class="st ${c.status}">${ST[c.status]}</span> <span class="m">· reicht ${c.reich>365?'über ein Jahr':n0(c.reich)+' Tage'}, Lieferzeit ${c.lt} Tage</span></p>
   <div class="facts"><div><b>${n0(a.lager)}</b>Lager</div><div><b>${n0(a.res)}</b>in Aufträgen</div><div><b>${n0(a.best)}</b>unterwegs</div><div><b>${a.vpe}</b>Verpackungseinheit</div><div><b>${a.moq}</b>Mindestmenge</div><div><b>${eur(a.preis)}</b>EK je ${a.eh}</div></div>
@@ -1080,11 +1091,33 @@ function confirmDlg(){
  mailOeffnen(sid,art,mt);
  save();$('dlg').close();render();
 }
+function ausblenden(art,ein){const [k,key]=art;if(ein)delete AUS[k][key];else AUS[k][key]=true;S.aus=AUS;const {filter,q,...z}=S;
+ fetch('/api/zustand',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(z)}).then(r=>{if(!r.ok)throw 0;location.reload()}).catch(()=>toast('Speichern nicht möglich.'))}
+function ausBox(){const ga=Object.keys(AUS.grp).sort((a,b)=>a.localeCompare(b,'de')),aa=ALLE.filter(a=>AUS.art[a.nr]);
+ const alleGr=[...new Set(ALLE.map(a=>a.grp))].filter(g=>!AUS.grp[g]).sort((a,b)=>a.localeCompare(b,'de'));
+ return `<div class="fld"><b>Artikelgruppe ausblenden</b><span>Ausgeblendete Artikel fehlen in Dashboard, Vorschlägen, Cockpits und Kalender und werden nicht berechnet. Einzelne Artikel blendest du im Artikel selbst aus (oder über die Suche oben).</span><select id="ausgrp"><option value="">Gruppe wählen …</option>${alleGr.map(g=>`<option value="${esc(g)}">${esc(g)} (${ALLE.filter(a=>a.grp===g).length})</option>`).join('')}</select></div>
+ <div class="fld"><b>Ausgeblendet</b><span>${!ga.length&&!aa.length?'nichts':''}${ga.map(g=>`<span style="display:flex;justify-content:space-between;gap:12px;padding:3px 0">Gruppe ${esc(g)} <span class="m">(${ALLE.filter(a=>a.grp===g).length} Artikel)</span><button class="lnk" data-ein="grp|${esc(g)}">einblenden</button></span>`).join('')}${aa.map(a=>`<span style="display:flex;justify-content:space-between;gap:12px;padding:3px 0">${esc(a.nr)} · ${esc(a.nm)}<button class="lnk" data-ein="art|${esc(a.nr)}">einblenden</button></span>`).join('')}</span></div>`}
+// Volltextsuche über alle Artikel (auch ausgeblendete)
+const normS=t=>String(t??'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/ß/g,'ss');
+const passt=(a,q)=>{const w=normS(q).trim().split(/\s+/).filter(Boolean);if(!w.length)return true;const t=normS([a.nr,a.nm,a.grp,a.snr,...(a.offers||[]).flatMap(o=>[o.snr,(GN.sup.find(s=>s.id===o.sup)||{}).nm])].join(' '));return w.every(x=>t.includes(x))};
+let GQ='',gT;
+function gSuche(){clearTimeout(gT);gT=setTimeout(()=>{GQ=$('gsuche').value.trim();ART=GQ?ARTV.filter(a=>passt(a,GQ)):ARTV;render();gInfo()},150)}
+function gInfo(){const el=$('ginfo');if(!el)return;if(!GQ){el.innerHTML='';return}const aus=ALLE.filter(a=>istAus(a)&&passt(a,GQ)).length;
+ el.innerHTML=`Suche „${esc(GQ)}“: <b>${ART.length}</b> Artikel${aus?` · ${aus} weitere ausgeblendet (<a href="#einstellungen">Einstellungen</a>)`:''} <button class="lnk" id="gweg" style="margin-left:8px">Suche löschen</button>`}
+function benBox(){const el=$('benutzer');if(!el)return;fetch('/api/benutzer').then(r=>r.json()).then(L=>{if(!$('benutzer')||!Array.isArray(L))return;
+ el.innerHTML=L.map(u=>`<div class="fld"><b>${esc(u.anzeige)}</b><span>${esc(u.name)}${u.admin?' · Admin':''}${u.zuletzt?' · zuletzt angemeldet '+new Date(u.zuletzt).toLocaleString('de-AT',{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'}):' · noch nie angemeldet'}</span>
+  <span style="display:flex;gap:10px;flex-wrap:wrap"><button class="lnk" data-bpw="${u.id}">Passwort setzen</button>${u.id===GN.ich.id?'':`<button class="lnk" data-badm="${u.id}|${u.admin?0:1}">${u.admin?'kein Admin mehr':'zum Admin machen'}</button><button class="lnk" data-bdel2="${u.id}" style="color:var(--neg)">löschen</button>`}</span></div>`).join('')+
+ `<form class="fld" id="bneu"><b>Neuer Benutzer</b><span style="display:flex;gap:8px;flex-wrap:wrap"><input id="bn-name" placeholder="Benutzername, z. B. martin" class="lfin" required><input id="bn-anz" placeholder="Name (Anzeige)" class="lfin"><input id="bn-pw" type="password" placeholder="Passwort (mind. 6)" autocomplete="new-password" class="lfin" required>${GN.ich.offen?'':'<label class="m s" style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="bn-adm"> Admin</label>'}</span><button class="btn sm pri">Anlegen</button></form>`;
+ $('bneu').onsubmit=e=>{e.preventDefault();fetch('/api/benutzer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:$('bn-name').value,anzeige:$('bn-anz').value,passwort:$('bn-pw').value,admin:!!($('bn-adm')||{}).checked})}).then(r=>r.json()).then(r=>{if(r.error){toast(r.error);return}if(r.erster){location.reload();return}toast('Benutzer angelegt.');benBox()})}}).catch(()=>{})}
+function benAktion(url,method,body,ok){fetch(url,{method,headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined}).then(r=>r.json()).then(r=>{if(r&&r.error){toast(r.error);return}toast(ok);benBox()})}
 function toast(t){const e=$('toast');e.textContent=t;e.classList.add('show');clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove('show'),3200)}
 
 // ---------- Ereignisse
 function route(){const h=location.hash.slice(1);view=VIEWS.some(v=>v[0]===h)?h:'dashboard';if(h!=='vorschlaege')supFilter=null;$('side').classList.remove('open');render();scrollTo(0,0)}
 addEventListener('hashchange',route);
+$('gsuche').addEventListener('input',gSuche);
+$('gsuche').addEventListener('keydown',e=>{if(e.key==='Escape'){e.target.value='';gSuche();e.target.blur()}});
+addEventListener('keydown',e=>{if(e.key==='/'&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){e.preventDefault();$('gsuche').focus()}});
 document.addEventListener('click',e=>{
  const t=e.target.closest('button,a,input,.nm');if(!t)return;const d=t.dataset;
  if(t.id==='menu'){$('side').classList.toggle('open');return}
@@ -1116,12 +1149,19 @@ document.addEventListener('click',e=>{
  if(t.id==='mcancel'){$('dlg').close();return}
  if(t.id==='mok'){confirmDlg();return}
  if(t.id==='recalc'||t.id==='sync'){abgleichen();return}
+ if(d.aus){const i=d.aus.indexOf('|'),k=d.aus.slice(0,i),v=d.aus.slice(i+1);if(!confirm(k==='grp'?`Alle ${ALLE.filter(a=>a.grp===v).length} Artikel der Gruppe „${v}“ ausblenden? Wieder einblenden geht unter Einstellungen.`:'Artikel ausblenden? Er fehlt dann überall. Wieder einblenden geht unter Einstellungen.'))return;ausblenden([k,v],false);return}
+ if(d.ein){const i=d.ein.indexOf('|');ausblenden([d.ein.slice(0,i),d.ein.slice(i+1)],true);return}
+ if(d.bpw){const pw=prompt('Neues Passwort (mindestens 6 Zeichen):');if(pw)benAktion('/api/benutzer/'+d.bpw,'PUT',{passwort:pw},'Passwort gesetzt.');return}
+ if(d.badm){const [id,v]=d.badm.split('|');benAktion('/api/benutzer/'+id,'PUT',{admin:v==='1'},'Gespeichert.');return}
+ if(d.bdel2){if(confirm('Benutzer löschen?'))benAktion('/api/benutzer/'+d.bdel2,'DELETE',null,'Benutzer gelöscht.');return}
+ if(t.id==='gweg'){$('gsuche').value='';gSuche();return}
  if(t.id==='abbr'||t.dataset.abbr!=null){fetch('/api/abbrechen',{method:'POST'}).then(()=>toast('Wird abgebrochen …'));return}
  if(t.id==='pruef'){t.disabled=true;t.textContent='prüft … (ca. 15 s)';fetch('/api/pruefen',{method:'POST'}).then(r=>r.json()).then(r=>{if(r.error){toast(r.error);t.disabled=false;return}location.reload()});return}
  if(t.id==='reset'){if(!confirm(GN.demo?'Demo zurücksetzen?':'Auswahl, Mengen, Cockpits und Vorgänge aus dem Tool für alle zurücksetzen?'))return;fetch('/api/zustand',{method:'DELETE'}).then(()=>location.reload());return}
  if(t.id==='updcheck'||t.id==='updgo'){fetch('/api/update',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:t.id==='updgo'?'update':'check'})}).then(()=>{toast(t.id==='updgo'?'Update angefordert, dauert etwa eine Minute.':'Suche nach neuer Version …');setTimeout(updBox,4000)});return}
 });
 document.addEventListener('change',e=>{const t=e.target,d=t.dataset;
+ if(t.id==='ausgrp'&&t.value){const g=t.value;if(confirm(`Alle ${ALLE.filter(a=>a.grp===g).length} Artikel der Gruppe „${g}“ ausblenden?`))ausblenden(['grp',g],false);else t.value='';return}
  if(t.id==='maxa'){GN.sync.max=+t.value;fetch('/api/einstellungen',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({max:+t.value})}).then(()=>toast('Gespeichert.'));return}
  if(t.id==='auto'){GN.sync.auto=t.value;fetch('/api/einstellungen',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({auto:t.value})}).then(()=>toast('Gespeichert.'));return}
  if(d.q){S.qty[d.q]=Math.max(0,+t.value||0);if(S.qty[d.q]>0)S.off[d.q]=false;save();render();return}

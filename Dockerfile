@@ -1,6 +1,6 @@
 FROM node:22-alpine
 WORKDIR /app
-COPY server.js xentral.js demo.js VERSION ./
+COPY server.js xentral.js demo.js auth.js VERSION ./
 COPY public ./public
 ENV NODE_ENV=production DATA_DIR=/data PORT=8500
 VOLUME /data
