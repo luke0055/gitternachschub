@@ -797,7 +797,7 @@ function kalender(rs,pane){
  let days='';for(let i=0;i<TAGE;i++){const d=addD(heute,i),w=d.getDay();days+=`<i class="${FT.includes(iso(d))?'ft':w===0||w===6?'we':''} ${w===1?'mo':''}"></i>`}
  let ax='',nw=0;for(let i=0;i<TAGE;i++){const d=addD(heute,i);if(d.getDay()===1)ax+=`<span class="${(nw++)%2?'odd':''}" style="left:${pct(i)}%">${dkurz(d)}</span>`}
  const rowsH=list.map(r=>{const {a,c}=r,s=supOf(a.sup),leer=addD(heute,Math.floor(c.reich)),luecke=Math.max(0,Math.ceil(c.lt-c.reich));
-  return `<div class="tlrow"><span class="nm" data-art="${a.nr}" title="${esc(a.nm)}"><b>${esc(a.nm)}</b><small>${esc(a.nr)} · ${esc(s.nm||'')}</small></span>
+  return `<div class="tlrow"><span class="nm" data-art="${a.nr}" title="${esc(a.nm)}"><b>${esc(a.nm)}</b><small>${esc(a.nr)} · ${esc(s.nm||'')}</small><small>Lager ${n0(a.lager)} · verfügbar ${n0(c.verf)} · Soll ${n0(c.ziel)} · Ø ${n0(c.mon)}/Monat</small></span>
   <div class="lane"><div class="days" style="grid-template-columns:repeat(${TAGE},1fr)">${days}</div>
    <div class="stock" style="left:0;width:${pct(c.reich)}%"></div>
    ${luecke?`<div class="gap" style="left:${pct(c.reich)}%;width:${pct(c.lt)-pct(c.reich)}%"></div>`:''}
@@ -854,13 +854,13 @@ function vVor(){
   if(hideMit)it=it.filter(r=>r.c.status!=='mit'||r.on);
   const s=g.s;
   h+=`<section class="card sup"><div class="suph">${who(s)}<div style="flex:1"><h2>${esc(s.nm)}</h2><div class="m">Lieferzeit ${s.lt} Tage · Termintreue ${ttS(s)} · ${s.kanal==='Portal'?'bestellt über Portal':'bestellt per Mail'}${S.ang[s.id]?` · angefragt am ${esc(S.ang[s.id])}`:''}</div></div>${g.krit?`<span class="flag">${g.krit} kritisch</span>`:''}</div>
-  ${it.length?'':'<!--'}<table class="st2"><thead><tr><th style="width:44px"><span class="hidem">Mit</span></th><th>Artikel</th><th>Status</th><th class="r">Verfügbar</th><th>Reichweite</th><th class="hidem">12 Monate</th><th class="r">Ø Monat</th><th class="r">Menge</th><th class="r">Preis</th><th class="r">Summe</th></tr></thead><tbody>`;
+  ${it.length?'':'<!--'}<table class="st2"><thead><tr><th style="width:44px"><span class="hidem">Mit</span></th><th>Artikel</th><th>Status</th><th class="r" title="Lager − in Aufträgen + unterwegs">Verfügbar</th><th class="r" title="Bedarf laut Grundlage bis zum Planungsende + Puffer">Soll bis ${dkurz(hzEnde())}</th><th class="r">Fehlt</th><th>Reichweite</th><th class="hidem">12 Monate</th><th class="r">Ø Monat</th><th class="r">Menge</th><th class="r">Preis</th><th class="r">Summe</th></tr></thead><tbody>`;
   for(const r of it){const {a,c}=r,p=c.preisFuer(r.q),mx=Math.max(...a.hist,c.mon);
    const tm=Math.max(c.lt+S.opt.rh,60);
    h+=`<tr class="${r.on?'':'off'}"><td><input type="checkbox" class="cb" data-on="${a.nr}" ${r.on?'checked':''} aria-label="${esc(a.nm)} mitbestellen"></td>
    <td class="c-art"><button class="an" data-art="${a.nr}"><b>${esc(a.nm)}</b><span>${a.nr} · Lager ${n0(a.lager)} ${a.eh}${a.res?` · ${n0(a.res)} in Aufträgen`:''}${a.best?` · ${n0(a.best)} unterwegs`:''}${c.raus.length?` · <span style="color:var(--warn)">ohne Großauftrag ${c.raus.map(b=>b.au).join(', ')}</span>`:''}${a.offers.length>1?` · <span class="multi">${a.offers.length} Lieferanten</span>`:''}</span></button></td>
    <td class="c-st"><span class="st ${c.status}">${ST[c.status]}</span></td>
-   <td class="r c-v">${n0(c.verf)}</td>
+   <td class="r c-v">${n0(c.verf)}</td><td class="r c-v">${n0(c.ziel)}</td><td class="r c-v ${c.ziel>c.verf?'negt':''}">${c.ziel>c.verf?n0(c.ziel-c.verf):'–'}</td>
    <td class="c-rw"><div class="rw"><div class="tr"><div class="fi ${c.status==='krit'?'neg':''}" style="width:${Math.min(100,c.reich/tm*100)}%"></div><div class="lt" style="left:${c.lt/tm*100}%"></div></div><small>${c.reich>365?'über 1 Jahr':n0(c.reich)+' Tage'} · Lieferzeit ${c.lt}</small></div></td>
    <td class="c-mb hidem"><div class="mb" title="Absatz ${MLBL(0)} bis ${MLBL(11)}, schwarz = Grundlage, grün = Prognose je Monat">${a.hist.map((v,i)=>`<i class="${c.F.w.some(w=>w.i===i)?'g':''}" style="height:${v/mx*100}%">${a.hist[i]!==c.clean[i]?`<u style="height:${(a.hist[i]-c.clean[i])/v*100}%"></u>`:''}</i>`).join('')}<i class="f" style="height:${c.mon/mx*100}%"></i></div></td>
    <td class="r c-mo">${n0(c.mon)}</td>
@@ -1032,7 +1032,7 @@ function openArt(nr){
  $('drawer').innerHTML=`<div class="dh">${who(s,34)}<div style="flex:1"><h2>${esc(a.nm)}</h2><div class="m s">${a.nr} · ${esc(a.grp)} · Lieferanten-Nr. ${esc(a.snr)} · ${esc(s.nm)}</div><div class="m s" style="margin-top:4px"><button class="lnk" data-aus="art|${esc(a.nr)}">Artikel ausblenden</button> · <button class="lnk" data-aus="grp|${esc(a.grp)}">ganze Gruppe ${esc(a.grp)} ausblenden</button></div></div><button class="btn sm" id="dclose" aria-label="Schließen">${ic('x')}</button></div>
  <div class="db">
   <p style="margin:0"><span class="st ${c.status}">${ST[c.status]}</span> <span class="m">· reicht ${c.reich>365?'über ein Jahr':n0(c.reich)+' Tage'}, Lieferzeit ${c.lt} Tage</span></p>
-  <div class="facts"><div><b>${n0(a.lager)}</b>Lager</div><div><b>${n0(a.res)}</b>in Aufträgen</div><div><b>${n0(a.best)}</b>unterwegs</div><div><b>${a.vpe}</b>Verpackungseinheit</div><div><b>${a.moq}</b>Mindestmenge</div><div><b>${eur(a.preis)}</b>EK je ${a.eh}</div></div>
+  <div class="facts"><div><b>${n0(a.lager)}</b>Lager</div><div><b>${n0(a.res)}</b>in Aufträgen</div><div><b>${n0(a.best)}</b>unterwegs</div><div><b>${n0(c.verf)}</b>verfügbar</div><div><b>${n0(c.ziel)}</b>Soll bis ${dkurz(hzEnde())}</div><div><b class="${c.ziel>c.verf?'negt':''}">${c.ziel>c.verf?n0(c.ziel-c.verf):'–'}</b>fehlt</div><div><b>${n0(c.mon)}</b>Ø Absatz je Monat</div><div><b>${a.vpe}</b>Verpackungseinheit</div><div><b>${a.moq}</b>Mindestmenge</div><div><b>${eur(a.preis)}</b>EK je ${a.eh}</div><div><b>${c.reich>365?'über 1 Jahr':n0(c.reich)+' Tage'}</b>Reichweite</div><div><b>${c.lt} Tage</b>Lieferzeit</div></div>
   <div><h3>Absatz je Monat und Prognose</h3><div class="chart"><div class="yax">${ticks.map(t=>`<span style="bottom:${t/top*100}%">${n0(t)}</span>`).join('')}</div>
    <div class="plot">${ticks.slice(1).map(t=>`<div class="gl" style="bottom:${t/top*100}%"></div>`).join('')}${vals.map((v,i)=>i<12?`<i class="${inF(i)?'cur':''}" style="height:${v/top*100}%" title="${MLBL(i)}: ${n0(v)} ${a.eh}">${a.hist[i]-c.clean[i]||c.bigs.some(b=>b.m===i)?`<u style="height:${c.bigs.filter(b=>b.m===i).reduce((s,b)=>s+b.q,0)/v*100}%"></u>`:''}</i>`:`<i class="fc" style="height:${v/top*100}%" title="Prognose ${n1(v)} ${a.eh}"></i>`).join('')}</div>
    <div class="xax">${lbl.map(m=>`<span>${m}</span>`).join('')}</div></div>
