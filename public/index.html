@@ -761,7 +761,7 @@ function drawLC(monClean,rs){
  const big=MON.map((_,i)=>rs.reduce((x,r)=>x+(r.a.hist[i]-r.c.clean[i])*r.a.preis,0)+(S.opt.gauto?0:0));
  const bigAll=MON.map((_,i)=>rs.reduce((x,r)=>x+r.c.bigs.filter(b=>b.m===i).reduce((s,b)=>s+b.q,0)*r.a.preis,0));
  const fcM=rs.reduce((x,r)=>x+r.c.d*30.4*r.a.preis,0),N=12+nf;
- const mx=Math.max(...monClean,fcM,...bigAll)*1.12,stp=mx>40000?10000:5000,top=Math.ceil(mx/stp)*stp;
+ const mx=Math.max(...monClean,fcM,...bigAll,1000)*1.12,stp=mx>40000?10000:5000,top=Math.ceil(mx/stp)*stp;
  const X=i=>pl+i/(N-1)*(W-pl-pr),Y=v=>pt+(1-v/top)*(H-pt-pb);
  const lbl=[...MON.map((m,i)=>MLBL(i)),...HZM.slice(1,nf+1).map((m,k)=>m.slice(0,3)+' '+String(HZJ(k+1)).slice(2))];
  let g='';for(let t=0;t<=top;t+=stp)g+=`<line x1="${pl}" x2="${W-pr}" y1="${Y(t)}" y2="${Y(t)}" class="gl"/><text x="${pl-8}" y="${Y(t)+4}" text-anchor="end">${t?n0(t/1000)+' T':'0'}</text>`;
@@ -959,7 +959,7 @@ const SCOPES=[['salesOrder:read','Auftragspositionen der letzten 12 Monate: Absa
 // Prüfbericht des letzten Abgleichs: was kam an, welche Felder (ohne Inhalte)
 function pruef(){const y=GN.sync||{};
  const zeile=x=>`<div class="scp"><code>${esc(x.name)}</code><span>${x.status===200||x.status==null?'':'HTTP '+x.status+' · '}${x.anzahl!=null?n0(x.anzahl)+' gelesen':''}${x.hinweis?' · '+esc(x.hinweis):''}${x.felder&&x.felder.length?`<details><summary class="m s">Felder</summary><span class="m s" style="word-break:break-all">${esc(x.felder.join(', '))}</span></details>`:''}</span><em class="${x.status&&x.status!==200?'need':''}">${x.status&&x.status!==200?'Fehler':'ok'}</em></div>`;
- return `<div class="fld"><b>Letzter Abgleich</b><span>${y.laeuft?'läuft gerade: '+esc(y.laeuft):y.zeit?new Date(y.zeit).toLocaleString('de-AT')+` · ${y.dauer} s · ${n0(y.aufrufe)} Abfragen`:'noch keiner'}${y.fehler?`<br><b class="neg">${esc(y.fehler)}</b>`:''}${(y.hinweise||[]).length?'<br>'+y.hinweise.map(esc).join(' · '):''}</span></div>${(y.schritte||[]).map(zeile).join('')}
+ return `<div class="fld"><b>Letzter Abgleich</b><span>${y.laeuft?'läuft gerade: '+esc(y.laeuft):y.zeit?new Date(y.zeit).toLocaleString('de-AT')+` · ${Math.round(y.dauer/60)} min · ${n0(y.aufrufe)} Abfragen`:'noch keiner'}<br>Diesen Monat ${n0(y.monat||0)} Abfragen · automatisch ${y.uhr==null?'aus':`${y.tage==='1-5'?'Mo–Fr':'Tage '+esc(y.tage)} um ${y.uhr} Uhr`} · Einkaufspreise und Lieferanten nur einmal pro Woche${y.fehler?`<br><b class="neg">${esc(y.fehler)}</b>`:''}${(y.hinweise||[]).length?'<br>'+y.hinweise.map(esc).join(' · '):''}</span></div>${(y.schritte||[]).map(zeile).join('')}
  <div class="fld"><b>Rechte des Tokens</b><span>${SCOPES.map(([c,t])=>`<code>${c}</code> ${t}`).join('<br>')}</span></div>`}
 // Updates
 function updBox(){const el=$('upd');if(!el)return;fetch('/api/update').then(r=>r.json()).then(u=>{if(!$('upd'))return;

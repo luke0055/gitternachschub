@@ -10,6 +10,7 @@ Lukas reagiert empfindlich auf „KI-Optik“: nüchtern bleiben (IBM Plex Sans,
   Daten in `data/`: `xentral.json` (letzter Abgleich), `cache.json` (Positionen/Artikel), `lieferanten.json` (Lieferzeit, Mindestwert, Mail … im Tool gepflegt),
   `zustand.json` (Auswahl, Mengen, Cockpits, Vorgänge; für alle gemeinsam). Update-Schnittstelle wie RostKalkIntern.
 - `xentral.js`: Abgleich (tolerant gegenüber Feldnamen, Prüfbericht je Schritt mit Feldnamen ohne Inhalte → Einstellungen → Xentral).
+  Höchstens XENTRAL_PRO_MINUTE (60) Abfragen/min (Xentral: 100/min je Instanz, gemeinsam mit GitterPuls; Monatskontingent je Tarif, darüber 1 € je 1.000). Einkaufspreise, Lieferanten, Artikel nur wöchentlich; Abgleich Mo–Fr 5 Uhr. Zähler data/abfragen.json.
   Nur Artikel mit Absatz oder offener Bestellung; Versand/Dienstleistung/Sets fallen weg. Großauftrag = Einzelauftrag ≥ 2× Median (Schwelle in der Oberfläche).
 - `demo.js`: Beispieldaten (frei erfunden) ohne Token.
 - `public/index.html`: ganze Oberfläche (aus Prototyp-Artifact „GitterNachschub v5“), Rechenkern `calc()` im Browser.

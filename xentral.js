@@ -29,7 +29,7 @@ const KEINE_WARE = /versand|fracht|transport|porto|verpackung|zuschlag|rabatt|gu
 class Xentral {
   constructor({ url, token, log }) {
     this.url = url.replace(/\/$/, ''); this.token = token; this.log = log || (() => {});
-    this.calls = 0; this.minGap = 220; this.last = 0;
+    this.calls = 0; this.minGap = Math.ceil(60000 / (Number(process.env.XENTRAL_PRO_MINUTE) || 60)); this.last = 0;
   }
   async req(path, extraHeaders = {}) {
     for (let versuch = 0; versuch < 6; versuch++) {
@@ -154,7 +154,7 @@ async function abgleich({ url, token, heute = new Date(), lieferantenLT = {}, fo
   // 3) Artikel: Stammdaten, Lagerbestand, Einkaufspreise – nur Artikel mit Absatz oder offener Bestellung
   const pids = [...new Set([...proArt.keys(), ...bestellt.keys()])];
   const artikel = [], lieferantIds = new Set(), pc = cache.produkte || {};
-  const neuProd = {};
+  const neuProd = {}, neuPreise = {}, neuLief = {};
   let ohneLager = 0, ohneEK = 0, i = 0, stockErr = null, ekErr = null, prodErr = null;
   for (const pid of pids) {
     i++; if (i % 10 === 1) fortschritt(`Artikel ${i} von ${pids.length}`);
@@ -182,10 +182,19 @@ async function abgleich({ url, token, heute = new Date(), lieferantenLT = {}, fo
     const res = num(first(t, 'reserved', 'openSalesOrders')) ?? 0;
     if (lager == null) ohneLager++;
     // Einkaufspreise
-    const re = await x.req(`/api/v1/products/${encodeURIComponent(pid)}/purchasePrices`);
-    if (!re.ok) ekErr = ekErr || re;
-    const el = listOf(re.json);
-    if (el[0] && !schritte.find((s) => s.name.startsWith('Einkaufspreise'))) schritt('Einkaufspreise (purchasePrice:read)', re, null, el[0]);
+    const ek = cache.preise?.[pid];
+    let el;
+    if (ek && Date.now() - ek.t < 7 * 864e5) el = ek.d;
+    else {
+      const re = await x.req(`/api/v1/products/${encodeURIComponent(pid)}/purchasePrices`);
+      if (!re.ok) ekErr = ekErr || re;
+      el = listOf(re.json).map((e) => ({ supplier: { id: first(e, 'supplier.id', 'supplierId'), name: first(e, 'supplier.name') }, price: num(first(e, 'price', 'price.amount', 'purchasePrice')),
+        minimumQuantity: first(e, 'minimumQuantity', 'quantity', 'amountFrom', 'fromQuantity'), supplierProductNumber: first(e, 'supplierProductNumber', 'supplierArticleNumber', 'supplierNumber', 'orderNumber', 'productNumber'),
+        packagingUnit: first(e, 'packagingUnit', 'packageSize', 'vpe', 'orderUnit'), validFrom: first(e, 'validFrom'), validUntil: first(e, 'expiresAt', 'validUntil', 'validTo'), _keys: undefined }));
+      if (re.ok && listOf(re.json)[0] && !schritte.find((s) => s.name.startsWith('Einkaufspreise'))) schritt('Einkaufspreise (purchasePrice:read)', re, null, listOf(re.json)[0]);
+      if (re.ok) neuPreise[pid] = { t: Date.now(), d: el };
+    }
+    if (ek && !neuPreise[pid] && Date.now() - ek.t < 7 * 864e5) neuPreise[pid] = ek;
     const tag = heute.toISOString().slice(0, 10);
     const preise = el.map((e) => ({ sup: str(first(e, 'supplier.id', 'supplierId')), supName: str(first(e, 'supplier.name')), preis: num(first(e, 'price', 'price.amount', 'purchasePrice')),
       ab: num(first(e, 'minimumQuantity', 'quantity', 'amountFrom', 'fromQuantity')) || 1, snr: str(first(e, 'supplierProductNumber', 'supplierArticleNumber', 'supplierNumber', 'orderNumber', 'productNumber')),
@@ -214,8 +223,11 @@ async function abgleich({ url, token, heute = new Date(), lieferantenLT = {}, fo
   let supSample = null, supErr = null;
   for (const id of lieferantIds) {
     if (id === '_ohne') continue;
-    const rr = await x.req(`/api/v1/suppliers/${encodeURIComponent(id)}`);
-    const d = rr.json?.data;
+    const lc = cache.lieferanten?.[id];
+    let d, rr = { ok: true, status: 200 };
+    if (lc && Date.now() - lc.t < 7 * 864e5) d = lc.d;
+    else { rr = await x.req(`/api/v1/suppliers/${encodeURIComponent(id)}`); d = rr.json?.data; if (d) neuLief[id] = { t: Date.now(), d }; }
+    if (lc && !neuLief[id] && d) neuLief[id] = lc;
     if (!rr.ok) supErr = supErr || rr;
     if (d && !supSample) { supSample = d; schritt('Lieferanten (supplier:read)', rr, lieferantIds.size, d); }
     const nm = str(first(d || {}, 'general.name', 'name', 'address.name', 'company', 'documentAddress.name')) || lieferantenLT['_name_' + id] || `Lieferant ${id}`;
@@ -231,7 +243,7 @@ async function abgleich({ url, token, heute = new Date(), lieferantenLT = {}, fo
   return {
     artikel, lieferanten, bestellungen, schritte, aufrufe: x.calls,
     hinweise: [storniert ? `${storniert} stornierte Aufträge nicht gezählt` : '', ohneLager ? `${ohneLager} Artikel ohne Lagerbestand aus Xentral` : '', ohneEK ? `${ohneEK} Artikel ohne Einkaufspreis (Lieferant fehlt)` : ''].filter(Boolean),
-    cache: { positionen: neuCache, produkte: neuProd },
+    cache: { positionen: neuCache, produkte: neuProd, preise: neuPreise, lieferanten: neuLief },
   };
 }
 
