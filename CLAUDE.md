@@ -1,0 +1,20 @@
+# GitterNachschub – IBS Bestellvorschläge aus Xentral
+
+Absatz (Auftragspositionen 12 Monate), Lager, offene Bestellungen und Einkaufspreise aus Xentral → Bestellvorschläge je Lieferant,
+Kalender „Wann es leer wird“, Großaufträge herausrechnen, Lieferantenvergleich, Cockpits; Anfrage/Bestellung als Mail (mailto).
+Lukas (IBS GesmbH, ibs-gitter.at) programmiert nicht selbst: Schritte und Befehle einfach und vollständig erklären, auf Deutsch.
+Lukas reagiert empfindlich auf „KI-Optik“: nüchtern bleiben (IBM Plex Sans, Linien, Schwarz/Grau, Grün #1f6b45, Rot nur für Lücken).
+
+## Aufbau
+- `server.js`: Node 22 ohne Zusatzpakete. `/api/daten.js` liefert alles als `window.GN` (Artikel, Lieferanten, Zustand, Abgleich-Stand).
+  Daten in `data/`: `xentral.json` (letzter Abgleich), `cache.json` (Positionen/Artikel), `lieferanten.json` (Lieferzeit, Mindestwert, Mail … im Tool gepflegt),
+  `zustand.json` (Auswahl, Mengen, Cockpits, Vorgänge; für alle gemeinsam). Update-Schnittstelle wie RostKalkIntern.
+- `xentral.js`: Abgleich (tolerant gegenüber Feldnamen, Prüfbericht je Schritt mit Feldnamen ohne Inhalte → Einstellungen → Xentral).
+  Nur Artikel mit Absatz oder offener Bestellung; Versand/Dienstleistung/Sets fallen weg. Großauftrag = Einzelauftrag ≥ 2× Median (Schwelle in der Oberfläche).
+- `demo.js`: Beispieldaten (frei erfunden) ohne Token.
+- `public/index.html`: ganze Oberfläche (aus Prototyp-Artifact „GitterNachschub v5“), Rechenkern `calc()` im Browser.
+
+## Betrieb
+- Docker, `/srv/gitternachschub`, Port 8500 (`GN_PORT`), Branch `main` = Arbeitsstand, `stabil` = installierbar, Version in `VERSION`,
+  Update-Knopf (Einstellungen → Updates) über `deploy/gitternachschub-update.sh`. Keine Anmeldung (nur Firmennetz); optional `APP_PASSWORD`.
+- Test: Proxmox Wien, LXC 106 (192.168.1.101:8500).

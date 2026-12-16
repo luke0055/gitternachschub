@@ -1,0 +1,13 @@
+# Nie ins Repo: Daten, Zugangsdaten, Schlüssel
+data/
+.env
+.env.*
+!.env.example
+*.db
+*.pem
+*.key
+id_*
+node_modules/
+
+# Vorschau-Datei (wird mit tools/vorschau.mjs gebaut)
+vorschau.html

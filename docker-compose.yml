@@ -1,0 +1,14 @@
+# GitterNachschub: Einstellungen kommen aus .env (wird von deploy/install.sh angelegt, nie ins Repo)
+services:
+  gitternachschub:
+    build: .
+    image: gitternachschub:latest
+    container_name: gitternachschub
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      - TZ=${TZ:-Europe/Vienna}
+    ports:
+      - "${GN_PORT:-8500}:8500"
+    volumes:
+      - ./data:/data   # letzter Xentral-Abgleich, Lieferanten-Angaben, Auswahl/Cockpits – mitsichern!

@@ -1,0 +1,238 @@
+// GitterNachschub – Daten aus Xentral holen und auf das Format der Oberfläche bringen.
+// Feldnamen der Xentral-API sind nicht überall dokumentiert; darum wird tolerant gelesen und
+// je Schritt mitgeschrieben, welche Felder ankamen (Einstellungen → Xentral → Prüfbericht, ohne Inhalte).
+'use strict';
+
+const get = (o, p) => p.split('.').reduce((a, k) => (a == null ? undefined : a[k]), o);
+const first = (o, ...ps) => { for (const p of ps) { const v = get(o, p); if (v != null && v !== '') return v; } return undefined; };
+const str = (v) => (v == null ? '' : typeof v === 'object' ? String(v.name ?? v.designation ?? v.value ?? v.abbreviation ?? v.id ?? '') : String(v));
+const num = (v) => { if (v == null || v === '') return null; if (typeof v === 'object') v = v.amount ?? v.value ?? v.net?.amount ?? v.net; const n = Number(v); return Number.isFinite(n) ? n : null; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const ym = (d) => d.getFullYear() * 12 + d.getMonth();
+
+// Schlüssel eines Datensatzes für den Prüfbericht (nur Feldnamen, keine Werte)
+function keysOf(o, depth = 1, pre = '') {
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return [];
+  const out = [];
+  for (const [k, v] of Object.entries(o)) {
+    out.push(pre + k);
+    if (depth > 0 && v && typeof v === 'object' && !Array.isArray(v)) out.push(...keysOf(v, depth - 1, pre + k + '.'));
+    if (depth > 0 && Array.isArray(v) && v[0] && typeof v[0] === 'object') out.push(...keysOf(v[0], 0, pre + k + '[].'));
+  }
+  return out.slice(0, 80);
+}
+
+const STORNO = /cancel|storn|abgebrochen|deleted|gelöscht/i;
+const ERLEDIGT = /complet|abgeschlossen|erledigt|closed|cancel|storn|delivered|geliefert/i;
+const KEINE_WARE = /versand|fracht|transport|porto|verpackung|zuschlag|rabatt|gutschein|montage|dienstleistung/i;
+
+class Xentral {
+  constructor({ url, token, log }) {
+    this.url = url.replace(/\/$/, ''); this.token = token; this.log = log || (() => {});
+    this.calls = 0; this.minGap = 220; this.last = 0;
+  }
+  async req(path, extraHeaders = {}) {
+    for (let versuch = 0; versuch < 6; versuch++) {
+      const warte = this.last + this.minGap - Date.now(); if (warte > 0) await sleep(warte);
+      this.last = Date.now(); this.calls++;
+      let r;
+      try {
+        r = await fetch(this.url + path, { headers: { Authorization: `Bearer ${this.token}`, Accept: 'application/json', ...extraHeaders }, signal: AbortSignal.timeout(60000) });
+      } catch (e) { if (versuch < 2) { await sleep(2000); continue; } return { status: 0, ok: false, error: e.message }; }
+      if (r.status === 429) { const s = Number(r.headers.get('retry-after')) || 10; await sleep(Math.min(s, 60) * 1000); continue; }
+      if (r.status >= 500 && versuch < 2) { await sleep(3000); continue; }
+      let json = null; try { json = await r.json(); } catch {}
+      return { status: r.status, ok: r.ok, json };
+    }
+    return { status: 429, ok: false };
+  }
+}
+const listOf = (j) => (Array.isArray(j) ? j : Array.isArray(j?.data) ? j.data : []);
+
+// Haupt-Abgleich. info.schritte sammelt den Prüfbericht, fortschritt(text) meldet den Stand.
+async function abgleich({ url, token, heute = new Date(), lieferantenLT = {}, fortschritt = () => {}, cache = {} }) {
+  const x = new Xentral({ url, token });
+  const schritte = [];
+  const schritt = (name, r, n, sample, hinweis) => schritte.push({ name, status: r?.status ?? null, anzahl: n ?? null, felder: sample ? keysOf(sample, 2) : [], hinweis: hinweis || '' });
+  const hm0 = ym(heute) - 12; // erster Absatz-Monat (vor 12 Monaten), Index 0
+  const von = new Date(heute.getFullYear(), heute.getMonth() - 12, 1);
+  const vonIso = `${von.getFullYear()}-${String(von.getMonth() + 1).padStart(2, '0')}-01`;
+
+  // 1) Aufträge der letzten 12 Monate mit Positionen
+  fortschritt('Aufträge lesen');
+  const auftraege = [];
+  let mitPos = null, r;
+  for (let page = 1; page <= 200; page++) {
+    const q = `filter[0][key]=documentDate&filter[0][op]=greaterThanOrEquals&filter[0][value]=${vonIso}&perPage=500&page=${page}` + (mitPos !== false ? '&include=lineItems' : '');
+    r = await x.req(`/api/v3/salesOrders?${q}`, { 'x-pagination': 'simple' });
+    if (!r.ok && page === 1 && mitPos !== false) { mitPos = false; page = 0; continue; } // include nicht erlaubt: ohne
+    if (!r.ok) break;
+    const d = listOf(r.json);
+    if (page === 1) { if (mitPos !== false) mitPos = d.some((o) => Array.isArray(o.lineItems)); schritt('Aufträge (salesOrder:read)', r, null, d[0]); }
+    auftraege.push(...d);
+    fortschritt(`Aufträge lesen: ${auftraege.length}`);
+    if (d.length < 500) break;
+  }
+  if (!r?.ok && !auftraege.length) {
+    schritt('Aufträge (salesOrder:read)', r, 0, null, r?.status === 401 || r?.status === 403 ? 'Token hat kein Recht salesOrder:read' : 'Aufträge nicht lesbar');
+    return { fehler: r?.status === 401 ? 'Xentral lehnt das Token ab (401). Token und XENTRAL_ID prüfen.' : `Aufträge konnten nicht gelesen werden (HTTP ${r?.status || 'keine Verbindung'}).`, schritte, aufrufe: x.calls };
+  }
+  schritte[schritte.length - 1].anzahl = auftraege.length;
+  // Positionen nachladen, wo die Liste keine mitliefert (zwischengespeichert je Auftrag)
+  const posCache = cache.positionen || {};
+  const neuCache = {};
+  let nachgeladen = 0;
+  for (const o of auftraege) {
+    if (Array.isArray(o.lineItems)) continue;
+    const key = `${o.id}|${o.updatedAt ?? o.updated_at ?? ''}`;
+    if (posCache[key]) { o.lineItems = posCache[key]; neuCache[key] = posCache[key]; continue; }
+    const d = await x.req(`/api/v3/salesOrders/${encodeURIComponent(o.id)}?include=lineItems`);
+    const raw = d.json?.data ?? d.json;
+    const li = (raw?.lineItems || []).map((l) => ({ product: { id: get(l, 'product.id') }, number: first(l, 'number', 'product.number'), name: first(l, 'name', 'product.name'), quantity: first(l, 'quantity', 'amount'), parentLineItem: l.parentLineItem ? 1 : undefined }));
+    o.lineItems = li; neuCache[key] = li;
+    if (++nachgeladen === 1) schritt('Auftragspositionen (einzeln)', d, null, raw?.lineItems?.[0]);
+    if (nachgeladen % 20 === 0) fortschritt(`Auftragspositionen: ${nachgeladen} von ${auftraege.filter((a) => !Array.isArray(a.lineItems) || neuCache[`${a.id}|${a.updatedAt ?? a.updated_at ?? ''}`]).length}`);
+  }
+  for (const o of auftraege) if (Array.isArray(o.lineItems) && !posCache[`${o.id}|${o.updatedAt ?? ''}`]) neuCache[`${o.id}|${o.updatedAt ?? o.updated_at ?? ''}`] = o.lineItems.map((l) => ({ product: { id: get(l, 'product.id') }, number: first(l, 'number', 'product.number'), name: first(l, 'name', 'product.name'), quantity: first(l, 'quantity', 'amount'), parentLineItem: l.parentLineItem ? 1 : undefined }));
+  if (mitPos && auftraege[0]?.lineItems?.[0]) schritt('Auftragspositionen (in der Liste)', { status: 200 }, null, auftraege[0].lineItems[0]);
+
+  // Absatz je Artikel und Monat, Einzelaufträge für die Großauftrags-Erkennung
+  const proArt = new Map(); // pid -> {pid, nr, nm, hist[12], auf:[{m,q,kunde,au}]}
+  let storniert = 0;
+  for (const o of auftraege) {
+    if (STORNO.test(str(o.status))) { storniert++; continue; }
+    const dd = new Date(String(o.documentDate ?? o.date ?? '').slice(0, 10));
+    if (isNaN(dd)) continue;
+    const m = ym(dd) - hm0; if (m < 0 || m > 11) continue; // laufender Monat zählt nicht (unvollständig)
+    const kunde = str(first(o, 'documentAddress.name', 'customer.name', 'address.name')) || 'Kunde';
+    const au = str(first(o, 'documentNumber', 'number')) || String(o.id);
+    const jeArt = new Map();
+    for (const l of o.lineItems || []) {
+      if (l.parentLineItem) continue;
+      const pid = str(get(l, 'product.id')); const q = num(first(l, 'quantity', 'amount'));
+      if (!pid || !q || q <= 0) continue;
+      jeArt.set(pid, (jeArt.get(pid) || 0) + q);
+      if (!proArt.has(pid)) proArt.set(pid, { pid, nr: str(first(l, 'number', 'product.number')), nm: str(first(l, 'name', 'product.name')), hist: Array(12).fill(0), auf: [] });
+    }
+    for (const [pid, q] of jeArt) { const a = proArt.get(pid); a.hist[m] += q; a.auf.push({ m, q, kunde, au }); }
+  }
+
+  // 2) offene Bestellungen beim Lieferanten (unterwegs)
+  fortschritt('Bestellungen lesen');
+  const bestellt = new Map(), bestellungen = [];
+  const bVon = new Date(heute.getFullYear(), heute.getMonth() - 9, 1).toISOString().slice(0, 10);
+  let bPos = null;
+  for (let page = 1; page <= 50; page++) {
+    const q = `filter[0][key]=documentDate&filter[0][op]=greaterThanOrEquals&filter[0][value]=${bVon}&perPage=500&page=${page}` + (bPos !== false ? '&include=lineItems' : '');
+    r = await x.req(`/api/v3/purchaseOrders?${q}`, { 'x-pagination': 'simple' });
+    if (!r.ok && page === 1 && bPos !== false) { bPos = false; page = 0; continue; }
+    if (!r.ok) { if (page === 1) schritt('Bestellungen (purchaseOrder:read)', r, 0, null, r.status === 401 || r.status === 403 ? 'Token hat kein Recht purchaseOrder:read: „unterwegs“ bleibt 0' : 'Bestellungen nicht lesbar'); break; }
+    const d = listOf(r.json);
+    if (page === 1) { bPos = d.some((o) => Array.isArray(o.lineItems)); schritt('Bestellungen (purchaseOrder:read)', r, null, d[0]); }
+    for (const o of d) {
+      if (ERLEDIGT.test(str(o.status))) continue;
+      let li = o.lineItems;
+      if (!Array.isArray(li)) { const dd = await x.req(`/api/v3/purchaseOrders/${encodeURIComponent(o.id)}?include=lineItems`); li = (dd.json?.data ?? dd.json)?.lineItems || []; if (!bestellungen.length) schritt('Bestellpositionen (einzeln)', dd, null, li[0]); }
+      const pos = [];
+      for (const l of li) {
+        const pid = str(get(l, 'product.id')); const q = num(first(l, 'quantity', 'amount')) || 0;
+        const geliefert = num(first(l, 'deliveredQuantity', 'receivedQuantity', 'quantityDelivered', 'quantityReceived', 'delivered')) || 0;
+        const offen = Math.max(0, q - geliefert);
+        if (!pid || offen <= 0) continue;
+        bestellt.set(pid, (bestellt.get(pid) || 0) + offen);
+        pos.push([pid, offen]);
+      }
+      if (!pos.length) continue;
+      const termin = str(first(o, 'confirmedDeliveryDate', 'desiredDeliveryDate', 'deliveryDate')).slice(0, 10);
+      bestellungen.push({ id: str(first(o, 'documentNumber', 'number')) || String(o.id), supNr: str(first(o, 'supplier.id', 'supplierId')), supName: str(first(o, 'documentAddress.name', 'supplier.name')),
+        dat: str(o.documentDate).slice(0, 10), liefer: termin, bestaetigt: !!first(o, 'confirmedDeliveryDate'), pos, wert: num(first(o, 'totals.net', 'netAmount', 'total.net')) || 0, status: str(o.status) });
+    }
+    if (d.length < 500) break;
+  }
+  if (schritte.find((s) => s.name.startsWith('Bestellungen'))) schritte.find((s) => s.name.startsWith('Bestellungen')).anzahl = bestellungen.length;
+
+  // 3) Artikel: Stammdaten, Lagerbestand, Einkaufspreise – nur Artikel mit Absatz oder offener Bestellung
+  const pids = [...new Set([...proArt.keys(), ...bestellt.keys()])];
+  const artikel = [], lieferantIds = new Set(), pc = cache.produkte || {};
+  const neuProd = {};
+  let ohneLager = 0, ohneEK = 0, i = 0, stockErr = null, ekErr = null, prodErr = null;
+  for (const pid of pids) {
+    i++; if (i % 10 === 1) fortschritt(`Artikel ${i} von ${pids.length}`);
+    let p = pc[pid] && Date.now() - pc[pid].t < 7 * 864e5 ? pc[pid].d : null;
+    if (!p) {
+      const rp = await x.req(`/api/v1/products/${encodeURIComponent(pid)}`);
+      if (!rp.ok) { prodErr = prodErr || rp; }
+      const d = rp.json?.data;
+      if (d && !schritte.find((s) => s.name.startsWith('Artikel'))) schritt('Artikel (product:read)', rp, null, d);
+      p = d ? { nr: str(d.number), nm: str(d.name), grp: str(first(d, 'category.name', 'productGroup.name', 'articleGroup.name', 'category')), eh: str(first(d, 'unit', 'unitOfMeasurement', 'measurements.unit')),
+        kg: num(first(d, 'measurements.weight', 'weight', 'netWeight', 'measurements.netWeight')) || 0, sup: str(first(d, 'defaultSupplier.id', 'standardSupplier.id', 'supplier.id')),
+        lager: d.isStockItem ?? d.stockItem ?? d.isStock ?? null, inaktiv: !!(d.isDeactivated ?? d.deactivated ?? d.inactive), bom: !!d.hasBillOfMaterials } : null;
+    }
+    if (p) neuProd[pid] = { t: pc[pid]?.d === p ? pc[pid].t : Date.now(), d: p };
+    const basis = proArt.get(pid) || { nr: p?.nr || '', nm: p?.nm || '', hist: Array(12).fill(0), auf: [] };
+    const nm = p?.nm || basis.nm, nr = p?.nr || basis.nr;
+    if (KEINE_WARE.test(nm) || p?.bom || p?.lager === false) continue; // Versand, Dienstleistung, Sets, nicht lagergeführt
+    // Lager
+    const rs = await x.req(`/api/v1/products/${encodeURIComponent(pid)}/stocks`);
+    if (!rs.ok) stockErr = stockErr || rs;
+    const st = rs.json?.data ?? null;
+    if (st && !schritte.find((s) => s.name.startsWith('Lager'))) schritt('Lagerbestand (productStock:read)', rs, null, st);
+    const t = st?.totals || st || {};
+    const lager = num(first(t, 'physical', 'stock', 'quantity')) ?? null;
+    const res = num(first(t, 'reserved', 'openSalesOrders')) ?? 0;
+    if (lager == null) ohneLager++;
+    // Einkaufspreise
+    const re = await x.req(`/api/v1/products/${encodeURIComponent(pid)}/purchasePrices`);
+    if (!re.ok) ekErr = ekErr || re;
+    const el = listOf(re.json);
+    if (el[0] && !schritte.find((s) => s.name.startsWith('Einkaufspreise'))) schritt('Einkaufspreise (purchasePrice:read)', re, null, el[0]);
+    const tag = heute.toISOString().slice(0, 10);
+    const preise = el.map((e) => ({ sup: str(first(e, 'supplier.id', 'supplierId')), supName: str(first(e, 'supplier.name')), preis: num(first(e, 'price', 'price.amount', 'purchasePrice')),
+      ab: num(first(e, 'minimumQuantity', 'quantity', 'amountFrom', 'fromQuantity')) || 1, snr: str(first(e, 'supplierProductNumber', 'supplierArticleNumber', 'supplierNumber', 'orderNumber', 'productNumber')),
+      vpe: num(first(e, 'packagingUnit', 'packageSize', 'vpe', 'orderUnit')) || 1, from: str(first(e, 'validFrom')).slice(0, 10), to: str(first(e, 'expiresAt', 'validUntil', 'validTo')).slice(0, 10) }))
+      .filter((e) => e.sup && e.preis > 0 && (!e.from || e.from <= tag) && (!e.to || e.to >= tag));
+    const jeSup = new Map();
+    for (const e of preise.sort((a, b) => a.ab - b.ab)) { if (!jeSup.has(e.sup)) jeSup.set(e.sup, []); jeSup.get(e.sup).push(e); }
+    const offers = [...jeSup.entries()].map(([sup, l]) => ({ sup, snr: l[0].snr, preis: l[0].preis, moq: l[0].ab, vpe: Math.max(1, l[0].vpe), staf: l.slice(1).filter((e) => e.preis < l[0].preis).map((e) => [e.ab, e.preis]) }));
+    for (const [sup, l] of jeSup) { lieferantIds.add(sup); if (l[0].supName) lieferantenLT['_name_' + sup] = l[0].supName; }
+    if (!offers.length) { ohneEK++; offers.push({ sup: p?.sup || '_ohne', snr: '', preis: 0, moq: 1, vpe: 1, staf: [] }); if (p?.sup) lieferantIds.add(p.sup); }
+    // Standardlieferant zuerst
+    offers.sort((a, b) => (b.sup === p?.sup) - (a.sup === p?.sup) || a.preis - b.preis);
+    // Großaufträge: Einzelauftrag ≥ 2× Median der Auftragsmengen (die Schwelle wählt die Oberfläche)
+    const qs = basis.auf.map((a) => a.q).sort((a, b) => a - b);
+    const med = qs.length ? qs[Math.floor((qs.length - 1) / 2)] : 0;
+    const big = qs.length >= 4 && med > 0 ? basis.auf.filter((a) => a.q >= med * 2).map((a) => ({ m: a.m, q: a.q, kunde: a.kunde, au: a.au, f: Math.round((a.q / med) * 10) / 10 })) : [];
+    artikel.push({ pid, nr: nr || pid, nm: nm || nr || pid, grp: p?.grp || 'ohne Artikelgruppe', eh: p?.eh || 'Stk', lager: lager ?? 0, res, best: bestellt.get(pid) || 0, kg: p?.kg || 0, hist: basis.hist, offers, big });
+  }
+  if (prodErr && !schritte.find((s) => s.name.startsWith('Artikel'))) schritt('Artikel (product:read)', prodErr, 0, null, 'Artikel nicht lesbar (Recht product:read?)');
+  if (stockErr && !schritte.find((s) => s.name.startsWith('Lager'))) schritt('Lagerbestand (productStock:read)', stockErr, 0, null, 'Lager nicht lesbar (Recht productStock:read?): Lager zählt als 0');
+  if (ekErr && !schritte.find((s) => s.name.startsWith('Einkaufspreise'))) schritt('Einkaufspreise (purchasePrice:read)', ekErr, 0, null, 'Einkaufspreise nicht lesbar (Recht purchasePrice:read?)');
+
+  // 4) Lieferanten
+  fortschritt('Lieferanten lesen');
+  const lieferanten = [];
+  let supSample = null, supErr = null;
+  for (const id of lieferantIds) {
+    if (id === '_ohne') continue;
+    const rr = await x.req(`/api/v1/suppliers/${encodeURIComponent(id)}`);
+    const d = rr.json?.data;
+    if (!rr.ok) supErr = supErr || rr;
+    if (d && !supSample) { supSample = d; schritt('Lieferanten (supplier:read)', rr, lieferantIds.size, d); }
+    const nm = str(first(d || {}, 'general.name', 'name', 'address.name', 'company', 'documentAddress.name')) || lieferantenLT['_name_' + id] || `Lieferant ${id}`;
+    lieferanten.push({ id, xnr: str(first(d || {}, 'number', 'supplierNumber', 'general.supplierNumber')), nm,
+      mail: str(first(d || {}, 'general.email', 'email', 'address.email', 'contact.email', 'communication.email')),
+      ap: str(first(d || {}, 'general.contactPerson', 'contactPerson', 'address.contactPerson')),
+      lt: num(first(d || {}, 'deliveryTime', 'general.deliveryTime', 'financials.deliveryTime', 'leadTime')) || null,
+      mov: num(first(d || {}, 'minimumOrderValue', 'financials.minimumOrderValue')) || null });
+  }
+  if (supErr && !supSample) schritt('Lieferanten (supplier:read)', supErr, 0, null, 'Lieferanten nicht lesbar (Recht supplier:read?): nur Nummern sichtbar');
+  if (artikel.some((a) => a.offers[0].sup === '_ohne')) lieferanten.push({ id: '_ohne', nm: 'ohne Lieferant', mail: '', ap: '', lt: null, mov: null });
+
+  return {
+    artikel, lieferanten, bestellungen, schritte, aufrufe: x.calls,
+    hinweise: [storniert ? `${storniert} stornierte Aufträge nicht gezählt` : '', ohneLager ? `${ohneLager} Artikel ohne Lagerbestand aus Xentral` : '', ohneEK ? `${ohneEK} Artikel ohne Einkaufspreis (Lieferant fehlt)` : ''].filter(Boolean),
+    cache: { positionen: neuCache, produkte: neuProd },
+  };
+}
+
+module.exports = { abgleich, keysOf };
