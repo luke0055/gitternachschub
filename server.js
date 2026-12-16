@@ -30,13 +30,17 @@ function writeJson(file, data) { const tmp = file + '.' + process.pid + '.tmp'; 
 
 // ---------- Abgleich mit Xentral (läuft im Hintergrund, Stand über /api/status)
 let lauf = null; // { start, stand, abbrechen }
+function laufText() {
+  const w = lauf.seit ? Math.round((Date.now() - lauf.seit) / 1000) : 0;
+  return `${lauf.stand} · bisher ${lauf.aufrufe || 0} Abfragen${w >= 10 ? ` · wartet seit ${w} s auf Xentral` : ''}`;
+}
 async function starteAbgleich(grund) {
   if (DEMO || lauf) return false;
   lauf = { start: new Date().toISOString(), stand: 'startet', grund };
   console.log(`Xentral-Abgleich gestartet (${grund})`);
   try {
     const alt = readJson(F.xentral, null);
-    const r = await abgleich({ url: XENTRAL_URL, token: XENTRAL_TOKEN, heute: new Date(), cache: readJson(F.cache, {}), fortschritt: (t) => { lauf.stand = t; }, abbruch: () => lauf.abbrechen, maxAbfragen: MAXA(), onCall: (n) => { lauf.aufrufe = n; } });
+    const r = await abgleich({ url: XENTRAL_URL, token: XENTRAL_TOKEN, heute: new Date(), cache: readJson(F.cache, {}), fortschritt: (t) => { lauf.stand = t; }, abbruch: () => lauf.abbrechen, maxAbfragen: MAXA(), onCall: (n, seit) => { lauf.aufrufe = n; lauf.seit = seit; } });
     if (r.fehler) {
       zaehle(r.aufrufe, { grund, dauer: Math.round((Date.now() - Date.parse(lauf.start)) / 1000), ok: false });
       writeJson(F.xentral, { ...(alt || {}), fehler: r.fehler, fehlerZeit: new Date().toISOString(), schritte: r.schritte });
@@ -88,7 +92,7 @@ function daten() {
   const supIds = new Set(sup.map((s) => s.id));
   const bestellungen = (x.bestellungen || []).map((b) => ({ ...b, sup: supIds.has(b.supNr) ? b.supNr : '', pos: b.pos.map(([pid, q]) => [nrOf.get(pid) || pid, q]).filter(([nr]) => art.some((a) => a.nr === nr)) }));
   return { version: VERSION, demo: DEMO, heute: new Date().toISOString(), art, sup, bestellungen,
-    sync: DEMO ? null : { zeit: x.zeit || '', fehler: x.fehler || '', fehlerZeit: x.fehlerZeit || '', hinweise: x.hinweise || [], schritte: x.schritte || [], aufrufe: x.aufrufe || 0, dauer: x.dauer || 0, monat: abfragen().monate[new Date().toISOString().slice(0, 7)] || 0, abfragen: (() => { const z = abfragen(); return { monate: z.monate, laeufe: z.laeufe.slice(-30).reverse() }; })(), auto: AUTO(), max: MAXA(), uhr: SYNC_UHR, pruefung: readJson(path.join(DATA_DIR, 'pruefung.json'), null), laeuft: lauf ? lauf.stand : '' },
+    sync: DEMO ? null : { zeit: x.zeit || '', fehler: x.fehler || '', fehlerZeit: x.fehlerZeit || '', hinweise: x.hinweise || [], schritte: x.schritte || [], aufrufe: x.aufrufe || 0, dauer: x.dauer || 0, monat: abfragen().monate[new Date().toISOString().slice(0, 7)] || 0, abfragen: (() => { const z = abfragen(); return { monate: z.monate, laeufe: z.laeufe.slice(-30).reverse() }; })(), auto: AUTO(), max: MAXA(), uhr: SYNC_UHR, pruefung: readJson(path.join(DATA_DIR, 'pruefung.json'), null), laeuft: lauf ? laufText() : '' },
     zustand: readJson(F.zustand, null), demoVg: DEMO ? DEMO_VG : null };
 }
 
@@ -135,7 +139,7 @@ async function handle(req, res) {
     res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
     return res.end('window.GN=' + JSON.stringify(daten()).replace(/</g, '\\u003c') + ';');
   }
-  if (p === '/api/status' && req.method === 'GET') { const x = DEMO ? {} : readJson(F.xentral, {}) || {}; return send(res, 200, { demo: DEMO, laeuft: lauf ? lauf.stand : '', zeit: x.zeit || '', fehler: x.fehler || '' }); }
+  if (p === '/api/status' && req.method === 'GET') { const x = DEMO ? {} : readJson(F.xentral, {}) || {}; return send(res, 200, { demo: DEMO, laeuft: lauf ? laufText() : '', zeit: x.zeit || '', fehler: x.fehler || '' }); }
   if (p === '/api/abgleich' && req.method === 'POST') {
     if (DEMO) return send(res, 400, { error: 'Kein Xentral-Token eingetragen (Demo-Betrieb).' });
     if (lauf) return send(res, 200, { ok: true, laeuft: lauf.stand });

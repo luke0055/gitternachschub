@@ -45,14 +45,15 @@ class Xentral {
     if (this.max && this.calls >= this.max) throw new Error(`Höchstwert erreicht: ${this.max} Abfragen pro Abgleich (Einstellungen → Xentral)`);
     for (let versuch = 0; versuch < 6; versuch++) {
       const warte = this.last + this.minGap - Date.now(); if (warte > 0) await sleep(warte);
-      this.last = Date.now(); this.calls++; if (this.onCall) this.onCall(this.calls);
+      this.last = Date.now(); this.calls++; if (this.onCall) this.onCall(this.calls, Date.now());
       let r;
       try {
-        r = await fetch(this.url + path, { headers: { Authorization: `Bearer ${this.token}`, Accept: 'application/json', ...extraHeaders }, signal: AbortSignal.timeout(60000) });
+        r = await fetch(this.url + path, { headers: { Authorization: `Bearer ${this.token}`, Accept: 'application/json', ...extraHeaders }, signal: AbortSignal.timeout(30000) });
       } catch (e) { if (versuch < 2) { await sleep(2000); continue; } return { status: 0, ok: false, error: e.message }; }
       if (r.status === 429) { const s = Number(r.headers.get('retry-after')) || 10; await sleep(Math.min(s, 60) * 1000); continue; }
       if (r.status >= 500 && versuch < 2) { await sleep(3000); continue; }
       let json = null; try { json = await r.json(); } catch {}
+      if (this.onCall) this.onCall(this.calls, 0);
       return { status: r.status, ok: r.ok, json };
     }
     return { status: 429, ok: false };
@@ -63,7 +64,7 @@ const listOf = (j) => (Array.isArray(j) ? j : Array.isArray(j?.data) ? j.data : 
 // Haupt-Abgleich. info.schritte sammelt den Prüfbericht, fortschritt(text) meldet den Stand.
 async function abgleich({ url, token, heute = new Date(), lieferantenLT = {}, fortschritt = () => {}, cache = {}, abbruch = null, maxAbfragen = 0, onCall = null }) {
   const x = new Xentral({ url, token }); x.abbruch = abbruch; x.max = maxAbfragen; x.onCall = onCall;
-  const melde = fortschritt; fortschritt = (t) => melde(`${t} · bisher ${x.calls} Abfragen`);
+
   const schritte = [];
   const schritt = (name, r, n, sample, hinweis) => schritte.push({ name, status: r?.status ?? null, anzahl: n ?? null, felder: sample ? keysOf(sample, 2) : [], hinweis: hinweis || '' });
   const hm0 = ym(heute) - 12; // erster Absatz-Monat (vor 12 Monaten), Index 0
@@ -176,8 +177,9 @@ async function abgleich({ url, token, heute = new Date(), lieferantenLT = {}, fo
   if (pids.filter((pid) => !frischEK(pid)).length > 30) {
     fortschritt('Einkaufspreise als Liste lesen');
     const alle = new Map(); let ok = true, n = 0, gr = 0;
-    for (const g of [1000, 500, 200, 100, 50]) { const t = await x.req(`/api/v1/purchasePrices?page[number]=1&page[size]=${g}`); if (t.ok) { gr = g; break; } if (t.status === 401 || t.status === 403) break; }
+    for (const g of [100, 50, 10]) { fortschritt(`Einkaufspreise als Liste lesen (Seitengröße ${g} testen)`); const t = await x.req(`/api/v1/purchasePrices?page[number]=1&page[size]=${g}`); if (t.ok) { gr = g; break; } if (t.status === 401 || t.status === 403) break; }
     for (let page = 1; gr && page <= 2000; page++) {
+      fortschritt(`Einkaufspreise als Liste lesen (Seite ${page})`);
       const rr = await x.req(`/api/v1/purchasePrices?page[number]=${page}&page[size]=${gr}`);
       if (!rr.ok) { ok = page > 1; if (page === 1) schritt('Einkaufspreise als Liste', rr, 0, null, 'nicht möglich, es wird je Artikel gefragt'); break; }
       const d = listOf(rr.json); n += d.length;
