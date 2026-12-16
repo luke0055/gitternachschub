@@ -42,9 +42,10 @@ class Xentral {
   }
   async req(path, extraHeaders = {}) {
     if (this.abbruch && this.abbruch()) throw new Error('abgebrochen');
+    if (this.max && this.calls >= this.max) throw new Error(`Höchstwert erreicht: ${this.max} Abfragen pro Abgleich (Einstellungen → Xentral)`);
     for (let versuch = 0; versuch < 6; versuch++) {
       const warte = this.last + this.minGap - Date.now(); if (warte > 0) await sleep(warte);
-      this.last = Date.now(); this.calls++;
+      this.last = Date.now(); this.calls++; if (this.onCall) this.onCall(this.calls);
       let r;
       try {
         r = await fetch(this.url + path, { headers: { Authorization: `Bearer ${this.token}`, Accept: 'application/json', ...extraHeaders }, signal: AbortSignal.timeout(60000) });
@@ -60,8 +61,8 @@ class Xentral {
 const listOf = (j) => (Array.isArray(j) ? j : Array.isArray(j?.data) ? j.data : []);
 
 // Haupt-Abgleich. info.schritte sammelt den Prüfbericht, fortschritt(text) meldet den Stand.
-async function abgleich({ url, token, heute = new Date(), lieferantenLT = {}, fortschritt = () => {}, cache = {}, abbruch = null }) {
-  const x = new Xentral({ url, token }); x.abbruch = abbruch;
+async function abgleich({ url, token, heute = new Date(), lieferantenLT = {}, fortschritt = () => {}, cache = {}, abbruch = null, maxAbfragen = 0, onCall = null }) {
+  const x = new Xentral({ url, token }); x.abbruch = abbruch; x.max = maxAbfragen; x.onCall = onCall;
   const melde = fortschritt; fortschritt = (t) => melde(`${t} · bisher ${x.calls} Abfragen`);
   const schritte = [];
   const schritt = (name, r, n, sample, hinweis) => schritte.push({ name, status: r?.status ?? null, anzahl: n ?? null, felder: sample ? keysOf(sample, 2) : [], hinweis: hinweis || '' });

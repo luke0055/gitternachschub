@@ -18,6 +18,7 @@ const XENTRAL_URL = (process.env.XENTRAL_URL || (XENTRAL_ID ? `https://${XENTRAL
 const DEMO = !XENTRAL_TOKEN || !XENTRAL_URL;
 const SYNC_UHR = process.env.SYNC_UHR === '' ? null : Number(process.env.SYNC_UHR ?? 5); // täglicher Abgleich um diese Stunde, leer = aus
 const EINST = () => readJson(path.join(DATA_DIR, 'einstellungen.json'), {});
+const MAXA = () => { const v = EINST().max; return Number.isFinite(v) && v >= 0 ? v : 400; }; // Höchstwert Abfragen je Abgleich (0 = ohne)
 const AUTO = () => ['aus', 'woche', 'werktags'].includes(EINST().auto) ? EINST().auto : 'aus'; // automatischer Abgleich: aus (nur Knopf), Montag, Mo–Fr
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const VERSION = (() => { try { return fs.readFileSync(path.join(__dirname, 'VERSION'), 'utf8').trim(); } catch { return 'dev'; } })();
@@ -35,7 +36,7 @@ async function starteAbgleich(grund) {
   console.log(`Xentral-Abgleich gestartet (${grund})`);
   try {
     const alt = readJson(F.xentral, null);
-    const r = await abgleich({ url: XENTRAL_URL, token: XENTRAL_TOKEN, heute: new Date(), cache: readJson(F.cache, {}), fortschritt: (t) => { lauf.stand = t; }, abbruch: () => lauf.abbrechen });
+    const r = await abgleich({ url: XENTRAL_URL, token: XENTRAL_TOKEN, heute: new Date(), cache: readJson(F.cache, {}), fortschritt: (t) => { lauf.stand = t; }, abbruch: () => lauf.abbrechen, maxAbfragen: MAXA(), onCall: (n) => { lauf.aufrufe = n; } });
     if (r.fehler) {
       zaehle(r.aufrufe, { grund, dauer: Math.round((Date.now() - Date.parse(lauf.start)) / 1000), ok: false });
       writeJson(F.xentral, { ...(alt || {}), fehler: r.fehler, fehlerZeit: new Date().toISOString(), schritte: r.schritte });
@@ -49,6 +50,7 @@ async function starteAbgleich(grund) {
     }
   } catch (e) {
     console.error(e);
+    zaehle(lauf.aufrufe || 0, { grund: grund + (e.message === 'abgebrochen' ? ', abgebrochen' : ', gestoppt'), dauer: Math.round((Date.now() - Date.parse(lauf.start)) / 1000), ok: false });
     const alt = readJson(F.xentral, {}) || {};
     writeJson(F.xentral, { ...alt, fehler: e.message === 'abgebrochen' ? 'Letzter Abgleich wurde von Hand abgebrochen.' : 'Abgleich abgebrochen: ' + e.message, fehlerZeit: new Date().toISOString() });
   } finally { lauf = null; }
@@ -86,7 +88,7 @@ function daten() {
   const supIds = new Set(sup.map((s) => s.id));
   const bestellungen = (x.bestellungen || []).map((b) => ({ ...b, sup: supIds.has(b.supNr) ? b.supNr : '', pos: b.pos.map(([pid, q]) => [nrOf.get(pid) || pid, q]).filter(([nr]) => art.some((a) => a.nr === nr)) }));
   return { version: VERSION, demo: DEMO, heute: new Date().toISOString(), art, sup, bestellungen,
-    sync: DEMO ? null : { zeit: x.zeit || '', fehler: x.fehler || '', fehlerZeit: x.fehlerZeit || '', hinweise: x.hinweise || [], schritte: x.schritte || [], aufrufe: x.aufrufe || 0, dauer: x.dauer || 0, monat: abfragen().monate[new Date().toISOString().slice(0, 7)] || 0, abfragen: (() => { const z = abfragen(); return { monate: z.monate, laeufe: z.laeufe.slice(-30).reverse() }; })(), auto: AUTO(), uhr: SYNC_UHR, pruefung: readJson(path.join(DATA_DIR, 'pruefung.json'), null), laeuft: lauf ? lauf.stand : '' },
+    sync: DEMO ? null : { zeit: x.zeit || '', fehler: x.fehler || '', fehlerZeit: x.fehlerZeit || '', hinweise: x.hinweise || [], schritte: x.schritte || [], aufrufe: x.aufrufe || 0, dauer: x.dauer || 0, monat: abfragen().monate[new Date().toISOString().slice(0, 7)] || 0, abfragen: (() => { const z = abfragen(); return { monate: z.monate, laeufe: z.laeufe.slice(-30).reverse() }; })(), auto: AUTO(), max: MAXA(), uhr: SYNC_UHR, pruefung: readJson(path.join(DATA_DIR, 'pruefung.json'), null), laeuft: lauf ? lauf.stand : '' },
     zustand: readJson(F.zustand, null), demoVg: DEMO ? DEMO_VG : null };
 }
 
@@ -164,6 +166,7 @@ async function handle(req, res) {
   if (p === '/api/einstellungen' && req.method === 'PUT') {
     const b = await readBody(req), e = EINST();
     if (['aus', 'woche', 'werktags'].includes(b.auto)) e.auto = b.auto;
+    if (b.max != null && Number.isFinite(Number(b.max)) && Number(b.max) >= 0) e.max = Math.round(Number(b.max));
     writeJson(path.join(DATA_DIR, 'einstellungen.json'), e); return send(res, 200, { ok: true });
   }
   if (p === '/api/update' && req.method === 'GET') return send(res, 200, updateInfo());

@@ -56,6 +56,7 @@ h1{font-size:24px;font-weight:600;letter-spacing:-.015em;margin:0;line-height:1.
 .btn.pri{background:var(--accent);color:var(--accent-ink)}
 .btn.pri:hover{opacity:.86}
 .btn.sm{height:30px;padding:0 12px;font-size:13px}
+.lnk{background:none;border:0;padding:0;font:inherit;color:inherit;text-decoration:underline;cursor:pointer}
 .btn[disabled]{opacity:.4;cursor:default}
 .btn svg{width:15px;height:15px;stroke-width:1.6}
 :focus-visible{outline:2px solid var(--hue);outline-offset:2px}
@@ -962,7 +963,7 @@ function pruef(){const y=GN.sync||{},pr=y.pruefung;
  const zeile=x=>`<div class="scp"><code>${esc(x.name)}</code><span>${x.status===200||x.status==null?'':'HTTP '+x.status+' · '}${x.anzahl!=null?n0(x.anzahl)+' gelesen':''}${x.hinweis?' · '+esc(x.hinweis):''}${x.felder&&x.felder.length?`<details><summary class="m s">Felder</summary><span class="m s" style="word-break:break-all">${esc(x.felder.join(', '))}</span></details>`:''}</span><em class="${x.status&&x.status!==200?'need':''}">${x.status&&x.status!==200?'Fehler':'ok'}</em></div>`;
  return `<div class="fld"><b>Letzter Abgleich</b><span>${y.laeuft?'<span id="lauf">läuft gerade: '+esc(y.laeuft)+'</span>':y.zeit?new Date(y.zeit).toLocaleString('de-AT')+` · ${Math.round(y.dauer/60)} min · ${n0(y.aufrufe)} Abfragen`:'noch keiner'}<br>Diesen Monat ${n0(y.monat||0)} Abfragen. Einkaufspreise, Lieferanten und Artikeldaten werden nur geholt, wenn sie älter als eine Woche sind.${y.fehler?`<br><b class="neg">${esc(y.fehler)}</b>`:''}${(y.hinweise||[]).length?'<br>'+y.hinweise.map(esc).join(' · '):''}</span></div>
  <div class="fld"><b>Abfragen je Monat</b><span>${Object.entries(y.abfragen?.monate||{}).sort().reverse().slice(0,12).map(([m,n])=>`${m.slice(5)}/${m.slice(0,4)}: <b>${n0(n)}</b>`).join(' · ')||'noch keine'}${(y.abfragen?.laeufe||[]).length?`<details><summary class="m s">Letzte Abgleiche</summary><span class="m s">${y.abfragen.laeufe.map(l=>`${new Date(l.zeit).toLocaleString('de-AT',{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'})} · ${n0(l.aufrufe)} Abfragen · ${l.grund==='Knopf'?'von Hand':esc(l.grund||'')}${l.ok===false?' · Fehler':''}`).join('<br>')}</span></details>`:''}</span></div>
- <div class="fld"><b>Automatisch abgleichen</b><span>Sonst nur über „Xentral abgleichen“. Jeder Abgleich zählt Abfragen.</span><select id="auto">${[['aus','nein, nur auf Knopfdruck'],['woche','jeden Montag um '+(y.uhr??5)+' Uhr'],['werktags','Mo–Fr um '+(y.uhr??5)+' Uhr']].map(([v,l])=>`<option value="${v}" ${y.auto===v?'selected':''}>${l}</option>`).join('')}</select></div>${(y.schritte||[]).map(zeile).join('')}
+ <div class="fld"><b>Automatisch abgleichen</b><span>Sonst nur über „Xentral abgleichen“. Jeder Abgleich zählt Abfragen.</span><select id="auto">${[['aus','nein, nur auf Knopfdruck'],['woche','jeden Montag um '+(y.uhr??5)+' Uhr'],['werktags','Mo–Fr um '+(y.uhr??5)+' Uhr']].map(([v,l])=>`<option value="${v}" ${y.auto===v?'selected':''}>${l}</option>`).join('')}</select></div><div class="fld"><b>Höchstens Abfragen pro Abgleich</b><span>Wird die Zahl erreicht, stoppt der Abgleich von selbst. Die alten Daten bleiben dann stehen.</span><select id="maxa">${[[200,'200'],[400,'400'],[800,'800'],[1500,'1.500'],[0,'ohne Grenze']].map(([v,l])=>`<option value="${v}" ${(y.max??400)===v?'selected':''}>${l}</option>`).join('')}</select></div>${(y.schritte||[]).map(zeile).join('')}
  ${prH}<div class="fld"><b>Rechte des Tokens</b><span>${SCOPES.map(([c,t])=>`<code>${c}</code> ${t}`).join('<br>')}</span></div>`}
 // Updates
 function updBox(){const el=$('upd');if(!el)return;fetch('/api/update').then(r=>r.json()).then(u=>{if(!$('upd'))return;
@@ -977,12 +978,12 @@ function xBest(){const L=GN.bestellungen||[];if(!L.length)return GN.demo?'':`<p 
  ${L.map(b=>{const s=supOf(b.sup),late=b.liefer&&new Date(b.liefer)<heute;return `<tr><td>${esc(b.id)}</td><td>${esc(s?s.nm:b.supName||'–')}</td><td>${b.dat?dstr(new Date(b.dat)):'–'}</td><td class="${late?'negt':''}">${b.liefer?dstr(new Date(b.liefer)):'–'}${late?' überfällig':b.bestaetigt?' bestätigt':''}</td><td class="s">${b.pos.map(([nr,q])=>{const a=artOf(nr);return a?`${n0(q)} ${a.eh} ${esc(a.nm.split(' · ')[0])}`:''}).join(', ')}</td></tr>`}).join('')}</tbody></table></div></section>`}
 // Kopfzeile: Abgleich-Stand, Version
 function kopf(){const y=GN.sync;
- $('syncinfo').innerHTML=GN.demo?'Beispieldaten · kein Xentral-Token':y.laeuft?`<i class="live"></i>Xentral-Abgleich läuft: ${esc(y.laeuft)}`:y.fehler?`<span class="neg">Xentral: ${esc(y.fehler)}</span>`:y.zeit?`<i class="live"></i>Xentral-Abgleich ${new Date(y.zeit).toLocaleString('de-AT',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}`:'noch kein Xentral-Abgleich';
+ $('syncinfo').innerHTML=GN.demo?'Beispieldaten · kein Xentral-Token':y.laeuft?`<i class="live"></i>Xentral-Abgleich läuft: ${esc(y.laeuft)}<button class="lnk" data-abbr style="margin-left:10px">abbrechen</button>`:y.fehler?`<span class="neg">Xentral: ${esc(y.fehler)}</span>`:y.zeit?`<i class="live"></i>Xentral-Abgleich ${new Date(y.zeit).toLocaleString('de-AT',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}`:'noch kein Xentral-Abgleich';
  $('verinfo').textContent='Version '+GN.version;
  if(y&&y.laeuft)warteAufAbgleich()}
 let wartet=false;
-function warteAufAbgleich(){if(wartet)return;wartet=true;const t=setInterval(()=>fetch('/api/status').then(r=>r.json()).then(st=>{if(st.laeuft){$('syncinfo').innerHTML=`<i class="live"></i>Xentral-Abgleich läuft: ${esc(st.laeuft)}`;const lz=document.querySelector('#lauf');if(lz)lz.textContent='läuft gerade: '+st.laeuft;return}clearInterval(t);location.reload()}).catch(()=>{}),3000)}
-function abgleichen(){if(GN.demo){toast('Beispieldaten: kein Xentral-Token eingetragen.');return}fetch('/api/abgleich',{method:'POST'}).then(r=>r.json()).then(r=>{if(r.error){toast(r.error);return}toast('Abgleich mit Xentral läuft. Die Seite lädt danach neu.');$('syncinfo').innerHTML='<i class="live"></i>Xentral-Abgleich läuft';warteAufAbgleich()})}
+function warteAufAbgleich(){if(wartet)return;wartet=true;const t=setInterval(()=>fetch('/api/status').then(r=>r.json()).then(st=>{if(st.laeuft){$('syncinfo').innerHTML=`<i class="live"></i>Xentral-Abgleich läuft: ${esc(st.laeuft)}<button class="lnk" data-abbr style="margin-left:10px">abbrechen</button>`;const lz=document.querySelector('#lauf');if(lz)lz.textContent='läuft gerade: '+st.laeuft;return}clearInterval(t);location.reload()}).catch(()=>{}),3000)}
+function abgleichen(){if(GN.demo){toast('Beispieldaten: kein Xentral-Token eingetragen.');return}fetch('/api/abgleich',{method:'POST'}).then(r=>r.json()).then(r=>{if(r.error){toast(r.error);return}toast('Abgleich mit Xentral läuft. Die Seite lädt danach neu.');$('syncinfo').innerHTML='<i class="live"></i>Xentral-Abgleich läuft<button class="lnk" data-abbr style="margin-left:10px">abbrechen</button>';warteAufAbgleich()})}
 function vSet(){
  const o=S.opt,sel=(id,vals,cur,fmt)=>`<select id="${id}">${vals.map(v=>`<option value="${v}" ${cur==v?'selected':''}>${fmt(v)}</option>`).join('')}</select>`;
  $('view').innerHTML=`<div class="head"><div><h1>Einstellungen</h1><p class="find">Jede Änderung rechnet alle Vorschläge sofort neu. Grundlage, Zeitraum und Puffer gibt es auch direkt über den Vorschlägen.</p></div></div>
@@ -1115,12 +1116,13 @@ document.addEventListener('click',e=>{
  if(t.id==='mcancel'){$('dlg').close();return}
  if(t.id==='mok'){confirmDlg();return}
  if(t.id==='recalc'||t.id==='sync'){abgleichen();return}
- if(t.id==='abbr'){fetch('/api/abbrechen',{method:'POST'}).then(()=>toast('Wird abgebrochen …'));return}
+ if(t.id==='abbr'||t.dataset.abbr!=null){fetch('/api/abbrechen',{method:'POST'}).then(()=>toast('Wird abgebrochen …'));return}
  if(t.id==='pruef'){t.disabled=true;t.textContent='prüft … (ca. 15 s)';fetch('/api/pruefen',{method:'POST'}).then(r=>r.json()).then(r=>{if(r.error){toast(r.error);t.disabled=false;return}location.reload()});return}
  if(t.id==='reset'){if(!confirm(GN.demo?'Demo zurücksetzen?':'Auswahl, Mengen, Cockpits und Vorgänge aus dem Tool für alle zurücksetzen?'))return;fetch('/api/zustand',{method:'DELETE'}).then(()=>location.reload());return}
  if(t.id==='updcheck'||t.id==='updgo'){fetch('/api/update',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:t.id==='updgo'?'update':'check'})}).then(()=>{toast(t.id==='updgo'?'Update angefordert, dauert etwa eine Minute.':'Suche nach neuer Version …');setTimeout(updBox,4000)});return}
 });
 document.addEventListener('change',e=>{const t=e.target,d=t.dataset;
+ if(t.id==='maxa'){GN.sync.max=+t.value;fetch('/api/einstellungen',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({max:+t.value})}).then(()=>toast('Gespeichert.'));return}
  if(t.id==='auto'){GN.sync.auto=t.value;fetch('/api/einstellungen',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({auto:t.value})}).then(()=>toast('Gespeichert.'));return}
  if(d.q){S.qty[d.q]=Math.max(0,+t.value||0);if(S.qty[d.q]>0)S.off[d.q]=false;save();render();return}
  if(d.pz){S.pz[d.pz]=Math.max(0,+t.value||0);save();render();openArt(d.pz);return}
