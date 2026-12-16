@@ -113,13 +113,15 @@ async function abgleich({ url, token, heute = new Date(), lieferantenLT = {}, fo
   // Absatz je Artikel und Monat, Einzelaufträge für die Großauftrags-Erkennung
   const proArt = new Map(); // pid -> {pid, nr, nm, hist[12], auf:[{m,q,kunde,au}]}
   let storniert = 0;
-  const offenAuf = new Map();
+  const offenAuf = new Map(), aktMon = new Map();
   for (const o of auftraege) {
     if (STORNO.test(str(o.status))) { storniert++; continue; }
     if (!ERLEDIGT.test(str(o.status))) for (const l of o.lineItems || []) { const pid = str(get(l, 'product.id')), q = num(first(l, 'quantity', 'amount')); if (pid && q > 0 && !l.parentLineItem) offenAuf.set(pid, (offenAuf.get(pid) || 0) + q); }
     const dd = new Date(String(o.documentDate ?? o.date ?? '').slice(0, 10));
     if (isNaN(dd)) continue;
-    const m = ym(dd) - hm0; if (m < 0 || m > 11) continue; // laufender Monat zählt nicht (unvollständig)
+    const m = ym(dd) - hm0;
+    if (m === 12) { for (const l of o.lineItems || []) { const pid = str(get(l, 'product.id')), q = num(first(l, 'quantity', 'amount')); if (pid && q > 0 && !l.parentLineItem) aktMon.set(pid, (aktMon.get(pid) || 0) + q); } continue; } // laufender Monat: nur anzeigen, nicht in der Grundlage
+    if (m < 0 || m > 11) continue;
     const kunde = str(first(o, 'documentAddress.name', 'customer.name', 'address.name')) || 'Kunde';
     const au = str(first(o, 'documentNumber', 'number')) || String(o.id);
     const jeArt = new Map();
@@ -361,7 +363,7 @@ async function abgleich({ url, token, heute = new Date(), lieferantenLT = {}, fo
     const qs = basis.auf.map((a) => a.q).sort((a, b) => a - b);
     const med = qs.length ? qs[Math.floor((qs.length - 1) / 2)] : 0;
     const big = qs.length >= 4 && med > 0 ? basis.auf.filter((a) => a.q >= med * 2).map((a) => ({ m: a.m, q: a.q, kunde: a.kunde, au: a.au, f: Math.round((a.q / med) * 10) / 10 })) : [];
-    artikel.push({ pid, nr: nr || pid, nm: nm || nr || pid, grp: p?.grp || 'ohne Artikelgruppe', eh: p?.eh || 'Stk', lager: lager ?? 0, res, best: bestellt.get(pid) || 0, kg: p?.kg || 0, hist: basis.hist, offers, big });
+    artikel.push({ pid, nr: nr || pid, nm: nm || nr || pid, grp: p?.grp || 'ohne Artikelgruppe', eh: p?.eh || 'Stk', lager: lager ?? 0, res, best: bestellt.get(pid) || 0, kg: p?.kg || 0, hist: basis.hist, akt: aktMon.get(pid) || 0, offers, big });
   }
   if (prodErr && !schritte.find((s) => s.name.startsWith('Artikel'))) schritt('Artikel (product:read)', prodErr, 0, null, 'Artikel nicht lesbar (Recht product:read?)');
   if (stockErr && !schritte.find((s) => s.name.startsWith('Lager'))) schritt('Lagerbestand (productStock:read)', stockErr, 0, null, 'Lager nicht lesbar (Recht productStock:read?): Lager zählt als 0');

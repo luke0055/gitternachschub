@@ -211,6 +211,7 @@ h3{font-size:14px;font-weight:600;margin:0 0 10px}
 .plot i{position:relative;flex:1;background:var(--control);border-radius:2px 2px 0 0}
 .plot i.cur{background:var(--text)}
 .plot i.fc{background:var(--hue)}
+.plot s{display:block;width:100%;flex:none;margin-top:auto;background:color-mix(in srgb,var(--hue) 45%,#000);text-decoration:none}
 .xax{grid-column:2;display:flex;gap:4px;font-size:11px;color:var(--muted)}
 .xax span{flex:1;text-align:center}
 .calc{width:100%;border-collapse:collapse;font-size:13.5px}
@@ -631,6 +632,8 @@ const MLBL=i=>MON[i]+' '+String(MJ(i)).slice(2);   // Absatz-Monat i: 0 = vor 12
 const HZM=['',...Array.from({length:6},(_,i)=>MNAME[(heute.getMonth()+1+i)%12])];  // Planungsmonate nach dem laufenden
 const HZJ=k=>new Date(heute.getFullYear(),heute.getMonth()+k,1).getFullYear();
 const hzEnde=()=>new Date(heute.getFullYear(),heute.getMonth()+S.opt.hz+1,0);   // Ende des Planungsmonats
+const MTAGE=new Date(heute.getFullYear(),heute.getMonth()+1,0).getDate(),RESTT=MTAGE-heute.getDate()+1; // laufender Monat: Tage gesamt / noch offen (heute zählt)
+const MAKT=MKURZ[heute.getMonth()];
 const hzTage=()=>Math.round((hzEnde()-heute)/864e5)+1;
 function fenster(){                                    // welche Absatz-Monate zählen, und wie
  const o=S.opt;
@@ -925,10 +928,11 @@ function vCockpit(){
  // Monatswerte zu EK: sauber + Großauftrag-Anteil, dann Prognose je Monat bis Planungsende
  const mClean=MON.map((_,i)=>rs.reduce((x,r)=>x+r.c.clean[i]*r.a.preis,0)),mBig=MON.map((_,i)=>rs.reduce((x,r)=>x+(r.a.hist[i]-r.c.clean[i])*r.a.preis,0));
  const fcM=rs.reduce((x,r)=>x+r.c.d*30.4*r.a.preis,0),nf=S.opt.hz;
- const vals=[...MON.map((_,i)=>mClean[i]+mBig[i]),...Array(nf).fill(fcM)];
+ const aktIst=rs.reduce((x,r)=>x+(r.a.akt||0)*r.a.preis,0),aktRest=fcM*RESTT/30.4;
+ const vals=[...MON.map((_,i)=>mClean[i]+mBig[i]),aktIst+aktRest,...Array(nf).fill(fcM)];
  const raw=Math.max(...vals,1),stp=raw>20000?10000:raw>5000?2500:1000,top=Math.ceil(raw/stp)*stp,ticks=[0,top/2,top];
  const inF=i=>F.w.some(w=>w.i===i);
- const lbl=[...MON,...HZM.slice(1,nf+1).map(m=>m.slice(0,3))];
+ const lbl=[...MON,MAKT+' '+String(heute.getFullYear()).slice(2),...HZM.slice(1,nf+1).map(m=>m.slice(0,3))];
  const tabs=S.boards.map(x=>`<button class="${x.id===b.id?'on':''}" data-board="${x.id}">${esc(x.nm)}<i>${boardArts(x).length}</i></button>`).join('')+`<button data-bnew="1">+ Neues Dashboard</button>`;
  const tm=Math.max(120,...rs.map(r=>Math.min(r.c.reich,180)));
  $('view').innerHTML=`<div class="head"><div><h1>Cockpit</h1><p class="find">${krit?`<b class="neg">${krit} kritisch</b>, `:''}${best} jetzt bestellen in „${esc(b.nm)}“. ${bigW?`Großaufträge im Absatz: ${eur(bigW)} zu EK, ${S.opt.gauto?'herausgerechnet':'mitgerechnet'}.`:''}</p></div>
@@ -936,9 +940,9 @@ function vCockpit(){
  <div class="tabs" style="margin-top:0">${tabs}</div>
  ${planbar()}
  <div class="ledger"><div><span>Lagerwert zu EK</span><b class="money">${eur(lagerW)}</b><em>${rs.length} Artikel</em></div><div><span>Absatz 12 Monate zu EK</span><b class="money">${eur(absatz)}</b><em>${MLBL(0)} bis ${MLBL(11)}</em></div><div><span>Kritisch / bestellen</span><b class="${krit?'neg':''}">${krit} / ${best}</b><em>Lieferzeit beachtet</em></div><div><span>Vorschlag gesamt</span><b class="money">${eur(vorW)}</b><em>bis Ende ${HZM[S.opt.hz]}</em></div></div>
- <section class="card"><div class="chd"><h2>Absatz je Monat zu EK und Prognose</h2><span class="legend" style="padding:0"><span><i style="background:var(--text)"></i>in der Grundlage</span><span><i style="background:var(--control)"></i>übrige Monate</span><span><i style="background:repeating-linear-gradient(-45deg,var(--warn) 0 1.5px,transparent 1.5px 5px);border:1px solid var(--warn)"></i>Großauftrag</span><span><i style="background:var(--hue)"></i>Prognose</span></span></div>
+ <section class="card"><div class="chd"><h2>Absatz je Monat zu EK und Prognose</h2><span class="legend" style="padding:0"><span><i style="background:var(--text)"></i>in der Grundlage</span><span><i style="background:var(--control)"></i>übrige Monate</span><span><i style="background:repeating-linear-gradient(-45deg,var(--warn) 0 1.5px,transparent 1.5px 5px);border:1px solid var(--warn)"></i>Großauftrag</span><span><i style="background:var(--hue)"></i>Prognose</span><span><i style="background:color-mix(in srgb,var(--hue) 45%,#000)"></i>${MAKT} bisher</span></span></div>
   <div style="padding:6px 18px 18px"><div class="chart big"><div class="yax">${ticks.map(t=>`<span style="bottom:${t/top*100}%">${t>=1000?n0(t/1000)+' T':n0(t)}</span>`).join('')}</div>
-  <div class="plot">${ticks.slice(1).map(t=>`<div class="gl" style="bottom:${t/top*100}%"></div>`).join('')}${vals.map((v,i)=>i<12?`<i class="${inF(i)?'cur':''}" style="height:${v/top*100}%" title="${MLBL(i)}: ${eur(v)}">${mBig[i]?`<u style="height:${mBig[i]/v*100}%" title="davon Großauftrag ${eur(mBig[i])}"></u>`:''}</i>`:`<i class="fc" style="height:${v/top*100}%" title="Prognose ${eur(v)}"></i>`).join('')}</div>
+  <div class="plot">${ticks.slice(1).map(t=>`<div class="gl" style="bottom:${t/top*100}%"></div>`).join('')}${vals.map((v,i)=>i<12?`<i class="${inF(i)?'cur':''}" style="height:${v/top*100}%" title="${MLBL(i)}: ${eur(v)}">${mBig[i]?`<u style="height:${mBig[i]/v*100}%" title="davon Großauftrag ${eur(mBig[i])}"></u>`:''}</i>`:i===12?`<i class="fc" style="height:${v/top*100}%" title="${MAKT}: bisher ${eur(aktIst)}, Rest des Monats Prognose ${eur(aktRest)}"><s style="height:${v?aktIst/v*100:0}%"></s></i>`:`<i class="fc" style="height:${v/top*100}%" title="Prognose ${eur(v)}"></i>`).join('')}</div>
   <div class="xax">${lbl.map(m=>`<span>${m}</span>`).join('')}</div></div></div></section>
  <section class="card" style="margin-top:var(--gap)"><div class="chd"><h2>Bestand gegen Ziel</h2><span class="m s">Balken = verfügbar, Strich = Zielbestand bis Ende ${HZM[S.opt.hz]}, grün = Lieferzeit in Tagen</span></div>
   <table class="st3"><thead><tr><th>Artikel</th><th>Status</th><th>Verfügbar und Ziel</th><th>Reichweite</th><th class="r">Vorschlag</th></tr></thead><tbody>
@@ -1026,17 +1030,17 @@ function vSet(){
 // ---------- Artikel
 function openArt(nr){
  const a=artOf(nr),c=calc(a),s=supOf(a.sup),F=c.F,nf=S.opt.hz;
- const vals=[...a.hist,...Array(nf).fill(c.mon)],raw=Math.max(...vals,1);
+ const aIst=a.akt||0,aRest=c.mon*RESTT/30.4,vals=[...a.hist,aIst+aRest,...Array(nf).fill(c.mon)],raw=Math.max(...vals,1);
  const stp=raw>100?50:raw>20?10:5,top=Math.ceil(raw/stp)*stp,ticks=[0,top/2,top],inF=i=>F.w.some(w=>w.i===i);
- const lbl=[...MON,...HZM.slice(1,nf+1).map(m=>m.slice(0,3))];
+ const lbl=[...MON,MAKT+' '+String(heute.getFullYear()).slice(2),...HZM.slice(1,nf+1).map(m=>m.slice(0,3))];
  $('drawer').innerHTML=`<div class="dh">${who(s,34)}<div style="flex:1"><h2>${esc(a.nm)}</h2><div class="m s">${a.nr} · ${esc(a.grp)} · Lieferanten-Nr. ${esc(a.snr)} · ${esc(s.nm)}</div><div class="m s" style="margin-top:4px"><button class="lnk" data-aus="art|${esc(a.nr)}">Artikel ausblenden</button> · <button class="lnk" data-aus="grp|${esc(a.grp)}">ganze Gruppe ${esc(a.grp)} ausblenden</button></div></div><button class="btn sm" id="dclose" aria-label="Schließen">${ic('x')}</button></div>
  <div class="db">
   <p style="margin:0"><span class="st ${c.status}">${ST[c.status]}</span> <span class="m">· reicht ${c.reich>365?'über ein Jahr':n0(c.reich)+' Tage'}, Lieferzeit ${c.lt} Tage</span></p>
   <div class="facts"><div><b>${n0(a.lager)}</b>Lager</div><div><b>${n0(a.res)}</b>in Aufträgen</div><div><b>${n0(a.best)}</b>unterwegs</div><div><b>${n0(c.verf)}</b>verfügbar</div><div><b>${n0(c.ziel)}</b>Soll bis ${dkurz(hzEnde())}</div><div><b class="${c.ziel>c.verf?'negt':''}">${c.ziel>c.verf?n0(c.ziel-c.verf):'–'}</b>fehlt</div><div><b>${n0(c.mon)}</b>Ø Absatz je Monat</div><div><b>${a.vpe}</b>Verpackungseinheit</div><div><b>${a.moq}</b>Mindestmenge</div><div><b>${eur(a.preis)}</b>EK je ${a.eh}</div><div><b>${c.reich>365?'über 1 Jahr':n0(c.reich)+' Tage'}</b>Reichweite</div><div><b>${c.lt} Tage</b>Lieferzeit</div></div>
   <div><h3>Absatz je Monat und Prognose</h3><div class="chart"><div class="yax">${ticks.map(t=>`<span style="bottom:${t/top*100}%">${n0(t)}</span>`).join('')}</div>
-   <div class="plot">${ticks.slice(1).map(t=>`<div class="gl" style="bottom:${t/top*100}%"></div>`).join('')}${vals.map((v,i)=>i<12?`<i class="${inF(i)?'cur':''}" style="height:${v/top*100}%" title="${MLBL(i)}: ${n0(v)} ${a.eh}">${a.hist[i]-c.clean[i]||c.bigs.some(b=>b.m===i)?`<u style="height:${c.bigs.filter(b=>b.m===i).reduce((s,b)=>s+b.q,0)/v*100}%"></u>`:''}</i>`:`<i class="fc" style="height:${v/top*100}%" title="Prognose ${n1(v)} ${a.eh}"></i>`).join('')}</div>
+   <div class="plot">${ticks.slice(1).map(t=>`<div class="gl" style="bottom:${t/top*100}%"></div>`).join('')}${vals.map((v,i)=>i<12?`<i class="${inF(i)?'cur':''}" style="height:${v/top*100}%" title="${MLBL(i)}: ${n0(v)} ${a.eh}">${a.hist[i]-c.clean[i]||c.bigs.some(b=>b.m===i)?`<u style="height:${c.bigs.filter(b=>b.m===i).reduce((s,b)=>s+b.q,0)/v*100}%"></u>`:''}</i>`:i===12?`<i class="fc" style="height:${v/top*100}%" title="${MAKT}: bisher ${n1(aIst)} ${a.eh}, Rest des Monats Prognose ${n1(aRest)}"><s style="height:${v?aIst/v*100:0}%"></s></i>`:`<i class="fc" style="height:${v/top*100}%" title="Prognose ${n1(v)} ${a.eh}"></i>`).join('')}</div>
    <div class="xax">${lbl.map(m=>`<span>${m}</span>`).join('')}</div></div>
-   <p class="m s" style="margin:8px 0 0">Schwarz = Monate der Grundlage (${esc(F.txt)}), schraffiert = Großauftrag, grün = Prognose je Monat bis Ende ${HZM[nf]}.</p></div>
+   <p class="m s" style="margin:8px 0 0">Schwarz = Monate der Grundlage (${esc(F.txt)}), schraffiert = Großauftrag, grün = Prognose je Monat bis Ende ${HZM[nf]}; ${MAKT}: dunkelgrün bisher verkauft, grün Rest des Monats.</p></div>
   ${c.bigs.length?`<div><h3>Großaufträge</h3>${c.bigs.map(b=>`<div class="bigrow"><div><b>${n0(b.q)} ${a.eh}</b> · ${b.au} · ${MLBL(b.m)}<div class="m s">${esc(b.kunde)} · ${b.f}× die übliche Auftragsgröße${F.w.some(w=>w.i===b.m)?'':' · liegt außerhalb der Grundlage'}</div></div><button class="btn sm" data-big="${b.au}">${bigRaus(b)?'doch mitrechnen':'herausrechnen'}</button></div>`).join('')}</div>`:''}
 ${a.offers.length>1?(()=>{const L=a.offers.map(o=>offerCalc(a,o,c)),minP=Math.min(...L.map(x=>x.sum||x.p*1e6)),minT=Math.min(...L.map(x=>x.lt));return `<div><h3>Lieferanten im Vergleich</h3><div class="tw"><table class="cmp"><thead><tr><th>Lieferant</th><th class="r">Lieferzeit</th><th class="r">Menge</th><th class="r">Preis</th><th class="r">Summe</th><th></th></tr></thead><tbody>
   ${L.map(x=>`<tr class="${x.o.sup===a.sup?'sel':''}"><td><span class="sl">${who(x.s,22)} ${esc(x.s.nm)}</span><small>Termintreue ${ttS(x.s)} · ab ${x.o.moq}, VPE ${x.o.vpe}</small></td>

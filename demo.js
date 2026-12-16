@@ -45,7 +45,7 @@ const GRP=nr=>nr.startsWith('1004')?'Pressroste':nr.startsWith('2001')?'Schweiß
 function demoDaten() {
   const raw = JSON.parse(JSON.stringify(RAW));
   for (const b of BIG) raw.find((r) => r[0] === b.nr)[12][b.m] += b.q;
-  const artikel = raw.map((r) => ({ pid: r[0], nr: r[0], nm: r[1], grp: GRP(r[0]), eh: r[4], lager: r[5], res: r[6], best: r[7], kg: r[11], hist: r[12],
+  const artikel = raw.map((r) => ({ pid: r[0], nr: r[0], nm: r[1], grp: GRP(r[0]), eh: r[4], lager: r[5], res: r[6], best: r[7], kg: r[11], hist: r[12], akt: Math.round(r[12][11] * (new Date().getDate() - 1) / 30),
     offers: [{ sup: r[2], snr: r[3], preis: r[10], moq: r[9], vpe: r[8], staf: r[13] }, ...ALT.filter((x) => x[0] === r[0]).map((x) => ({ sup: x[1], snr: x[2], preis: x[3], moq: x[4], vpe: x[5], staf: x[6] }))],
     big: BIG.filter((b) => b.nr === r[0]).map(({ nr, ...b }) => b) }));
   const lieferanten = SUP.map(({ c, ...s }) => s);
