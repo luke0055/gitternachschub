@@ -59,6 +59,7 @@ const listOf = (j) => (Array.isArray(j) ? j : Array.isArray(j?.data) ? j.data : 
 // Haupt-Abgleich. info.schritte sammelt den Prüfbericht, fortschritt(text) meldet den Stand.
 async function abgleich({ url, token, heute = new Date(), lieferantenLT = {}, fortschritt = () => {}, cache = {} }) {
   const x = new Xentral({ url, token });
+  const melde = fortschritt; fortschritt = (t) => melde(`${t} · bisher ${x.calls} Abfragen`);
   const schritte = [];
   const schritt = (name, r, n, sample, hinweis) => schritte.push({ name, status: r?.status ?? null, anzahl: n ?? null, felder: sample ? keysOf(sample, 2) : [], hinweis: hinweis || '' });
   const hm0 = ym(heute) - 12; // erster Absatz-Monat (vor 12 Monaten), Index 0
@@ -223,7 +224,7 @@ async function abgleich({ url, token, heute = new Date(), lieferantenLT = {}, fo
     } else if (wh.ok) schritt('Lager über Lagerplätze', wh, plaetze.length, null, plaetze.length ? `${plaetze.length} Lagerplätze: Einzelabfrage je Artikel ist günstiger` : 'keine Lagerplätze lesbar, es wird je Artikel gefragt');
   }
   for (const pid of pids) {
-    i++; if (i % 10 === 1) fortschritt(`Artikel ${i} von ${pids.length}`);
+    i++; fortschritt(`Artikel ${i} von ${pids.length}${sammelLager ? ', Lager über Lagerplätze' : ''}${sammelEK ? ', Preise als Liste' : ''}`);
     let p = pc[pid] && Date.now() - pc[pid].t < 7 * 864e5 ? pc[pid].d : sammelProd.get(pid) || null;
     if (!p) {
       const rp = await x.req(`/api/v1/products/${encodeURIComponent(pid)}`);
