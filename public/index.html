@@ -74,8 +74,8 @@ h1{font-size:24px;font-weight:600;letter-spacing:-.015em;margin:0;line-height:1.
 .chd h2{font-size:16px;font-weight:600;margin:0;letter-spacing:-.01em}
 /* Reichweiten-Kalender */
 .tl{padding:0 18px 16px}
-.tlrow{display:grid;grid-template-columns:250px minmax(0,1fr) 92px;align-items:center;min-height:34px}
-.tlrow .nm{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:12px;cursor:pointer}
+.tlrow{display:grid;grid-template-columns:340px minmax(0,1fr) 92px;align-items:center;min-height:44px;padding:3px 0}
+.tlrow .nm{font-size:13px;line-height:1.3;padding-right:14px;cursor:pointer}.tlrow .nm b{font-weight:400;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.tlrow .nm small{display:block;font-size:11.5px;color:var(--muted)}
 .tlrow .nm:hover{text-decoration:underline}
 .tlrow .nm i{font-style:normal;color:var(--muted)}
 .tlrow .end{font-size:12.5px;text-align:right;color:var(--muted)}
@@ -91,7 +91,7 @@ h1{font-size:24px;font-weight:600;letter-spacing:-.015em;margin:0;line-height:1.
 .arr{position:absolute;top:6px;bottom:6px;width:2px;background:var(--text)}
 .arr::after{content:"";position:absolute;top:-3px;left:-3px;width:8px;height:8px;border-radius:50%;background:var(--text)}
 .today{position:absolute;top:0;bottom:0;width:2px;background:var(--hue);left:0}
-.tlaxis{display:grid;grid-template-columns:250px minmax(0,1fr) 92px;font-size:12px;color:var(--muted);height:22px}
+.tlaxis{display:grid;grid-template-columns:340px minmax(0,1fr) 92px;font-size:12px;color:var(--muted);height:22px}
 .tlaxis .wk{position:relative}
 .tlaxis .wk span{position:absolute;top:2px;white-space:nowrap}
 .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12.5px;color:var(--muted);padding:4px 18px 16px}
@@ -797,7 +797,7 @@ function kalender(rs,pane){
  let days='';for(let i=0;i<TAGE;i++){const d=addD(heute,i),w=d.getDay();days+=`<i class="${FT.includes(iso(d))?'ft':w===0||w===6?'we':''} ${w===1?'mo':''}"></i>`}
  let ax='',nw=0;for(let i=0;i<TAGE;i++){const d=addD(heute,i);if(d.getDay()===1)ax+=`<span class="${(nw++)%2?'odd':''}" style="left:${pct(i)}%">${dkurz(d)}</span>`}
  const rowsH=list.map(r=>{const {a,c}=r,s=supOf(a.sup),leer=addD(heute,Math.floor(c.reich)),luecke=Math.max(0,Math.ceil(c.lt-c.reich));
-  return `<div class="tlrow"><span class="nm" data-art="${a.nr}" title="${esc(a.nm)}">${esc(a.nm.split(' · ').slice(0,2).join(' '))} <i>${s.k}</i></span>
+  return `<div class="tlrow"><span class="nm" data-art="${a.nr}" title="${esc(a.nm)}"><b>${esc(a.nm)}</b><small>${esc(a.nr)} · ${esc(s.nm||'')}</small></span>
   <div class="lane"><div class="days" style="grid-template-columns:repeat(${TAGE},1fr)">${days}</div>
    <div class="stock" style="left:0;width:${pct(c.reich)}%"></div>
    ${luecke?`<div class="gap" style="left:${pct(c.reich)}%;width:${pct(c.lt)-pct(c.reich)}%"></div>`:''}
