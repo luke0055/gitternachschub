@@ -17,7 +17,8 @@ const XENTRAL_TOKEN = (process.env.XENTRAL_TOKEN || '').trim();
 const XENTRAL_URL = (process.env.XENTRAL_URL || (XENTRAL_ID ? `https://${XENTRAL_ID}.xentral.biz` : '')).replace(/\/$/, '');
 const DEMO = !XENTRAL_TOKEN || !XENTRAL_URL;
 const SYNC_UHR = process.env.SYNC_UHR === '' ? null : Number(process.env.SYNC_UHR ?? 5); // täglicher Abgleich um diese Stunde, leer = aus
-const SYNC_TAGE = String(process.env.SYNC_TAGE || '1-5'); // Wochentage für den Abgleich (1 = Mo … 7 = So), Standard Mo–Fr
+const EINST = () => readJson(path.join(DATA_DIR, 'einstellungen.json'), {});
+const AUTO = () => ['aus', 'woche', 'werktags'].includes(EINST().auto) ? EINST().auto : 'aus'; // automatischer Abgleich: aus (nur Knopf), Montag, Mo–Fr
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const VERSION = (() => { try { return fs.readFileSync(path.join(__dirname, 'VERSION'), 'utf8').trim(); } catch { return 'dev'; } })();
 
@@ -36,13 +37,13 @@ async function starteAbgleich(grund) {
     const alt = readJson(F.xentral, null);
     const r = await abgleich({ url: XENTRAL_URL, token: XENTRAL_TOKEN, heute: new Date(), cache: readJson(F.cache, {}), fortschritt: (t) => { lauf.stand = t; } });
     if (r.fehler) {
-      zaehle(r.aufrufe);
+      zaehle(r.aufrufe, { grund, dauer: Math.round((Date.now() - Date.parse(lauf.start)) / 1000), ok: false });
       writeJson(F.xentral, { ...(alt || {}), fehler: r.fehler, fehlerZeit: new Date().toISOString(), schritte: r.schritte });
       console.log('Xentral-Abgleich fehlgeschlagen: ' + r.fehler);
     } else {
       writeJson(F.cache, r.cache);
       const { cache, ...rest } = r;
-      zaehle(r.aufrufe);
+      zaehle(r.aufrufe, { grund, dauer: Math.round((Date.now() - Date.parse(lauf.start)) / 1000), ok: true, artikel: r.artikel.length });
       writeJson(F.xentral, { ...rest, zeit: new Date().toISOString(), dauer: Math.round((Date.now() - Date.parse(lauf.start)) / 1000), fehler: '' });
       console.log(`Xentral-Abgleich fertig: ${r.artikel.length} Artikel, ${r.lieferanten.length} Lieferanten, ${r.aufrufe} Aufrufe`);
     }
@@ -55,14 +56,23 @@ async function starteAbgleich(grund) {
 }
 if (!DEMO) {
   const x = readJson(F.xentral, null);
-  if (!x?.zeit || Date.now() - Date.parse(x.zeit) > 20 * 3600e3) setTimeout(() => starteAbgleich('Start'), 3000);
+  if (!x?.zeit) setTimeout(() => starteAbgleich('erster Start'), 3000);
   if (SYNC_UHR != null && Number.isFinite(SYNC_UHR)) {
     let zuletzt = '';
-    setInterval(() => { const d = new Date(); const tag = d.toISOString().slice(0, 10); const wt = d.getDay() || 7, [a, b] = SYNC_TAGE.split('-').map(Number); if (d.getHours() === SYNC_UHR && zuletzt !== tag && wt >= (a || 1) && wt <= (b || a || 7)) { zuletzt = tag; starteAbgleich('täglich'); } }, 60e3);
+    setInterval(() => { const d = new Date(); const tag = d.toISOString().slice(0, 10); const wt = d.getDay() || 7, au = AUTO(); if (d.getHours() === SYNC_UHR && zuletzt !== tag && (au === 'werktags' ? wt <= 5 : au === 'woche' ? wt === 1 : false)) { zuletzt = tag; starteAbgleich('täglich'); } }, 60e3);
   }
 }
 
-function zaehle(n) { const f = path.join(DATA_DIR, 'abfragen.json'), z = readJson(f, {}), m = new Date().toISOString().slice(0, 7); z[m] = (z[m] || 0) + (n || 0); writeJson(f, z); }
+// Zähler der Xentral-Abfragen: je Monat und je Abgleich, dauerhaft in data/abfragen.json
+const ABF = path.join(DATA_DIR, 'abfragen.json');
+function abfragen() { const z = readJson(ABF, {}); return z.monate ? z : { monate: Object.fromEntries(Object.entries(z).filter(([k]) => /^\d{4}-\d{2}$/.test(k))), laeufe: [] }; }
+function zaehle(n, info) {
+  const z = abfragen(), m = new Date().toISOString().slice(0, 7);
+  z.monate[m] = (z.monate[m] || 0) + (n || 0);
+  z.laeufe.push({ zeit: new Date().toISOString(), aufrufe: n || 0, ...info });
+  if (z.laeufe.length > 3000) z.laeufe = z.laeufe.slice(-3000);
+  writeJson(ABF, z);
+}
 // ---------- Daten für die Oberfläche
 const kuerzel = (nm) => { const w = String(nm).replace(/\b(GmbH|KG|AG|OG|s\.r\.o\.|e\.U\.|Co|&|und)\b/gi, ' ').split(/[\s\-.,]+/).filter((x) => /^[A-Za-zÄÖÜäöü]/.test(x)); return ((w[0] || '?')[0] + (w[1] || w[0] || '?')[w[1] ? 0 : 1]).toUpperCase(); };
 function daten() {
@@ -78,7 +88,7 @@ function daten() {
   const supIds = new Set(sup.map((s) => s.id));
   const bestellungen = (x.bestellungen || []).map((b) => ({ ...b, sup: supIds.has(b.supNr) ? b.supNr : '', pos: b.pos.map(([pid, q]) => [nrOf.get(pid) || pid, q]).filter(([nr]) => art.some((a) => a.nr === nr)) }));
   return { version: VERSION, demo: DEMO, heute: new Date().toISOString(), art, sup, bestellungen,
-    sync: DEMO ? null : { zeit: x.zeit || '', fehler: x.fehler || '', fehlerZeit: x.fehlerZeit || '', hinweise: x.hinweise || [], schritte: x.schritte || [], aufrufe: x.aufrufe || 0, dauer: x.dauer || 0, monat: readJson(path.join(DATA_DIR, 'abfragen.json'), {})[new Date().toISOString().slice(0, 7)] || 0, tage: SYNC_TAGE, uhr: SYNC_UHR, laeuft: lauf ? lauf.stand : '' },
+    sync: DEMO ? null : { zeit: x.zeit || '', fehler: x.fehler || '', fehlerZeit: x.fehlerZeit || '', hinweise: x.hinweise || [], schritte: x.schritte || [], aufrufe: x.aufrufe || 0, dauer: x.dauer || 0, monat: abfragen().monate[new Date().toISOString().slice(0, 7)] || 0, abfragen: (() => { const z = abfragen(); return { monate: z.monate, laeufe: z.laeufe.slice(-30).reverse() }; })(), auto: AUTO(), uhr: SYNC_UHR, laeuft: lauf ? lauf.stand : '' },
     zustand: readJson(F.zustand, null), demoVg: DEMO ? DEMO_VG : null };
 }
 
@@ -144,6 +154,11 @@ async function handle(req, res) {
     for (const k of ['lt', 'mov', 'ff', 'lkw']) if (k in b) { const v = zahl(b[k]); if (v == null) delete e[k]; else e[k] = Math.max(0, v); }
     for (const k of ['mail', 'ap', 'kanal']) if (k in b) { const v = clean(b[k], 160); if (!v) delete e[k]; else e[k] = v; }
     all[id] = e; writeJson(F.lief, all); return send(res, 200, { ok: true });
+  }
+  if (p === '/api/einstellungen' && req.method === 'PUT') {
+    const b = await readBody(req), e = EINST();
+    if (['aus', 'woche', 'werktags'].includes(b.auto)) e.auto = b.auto;
+    writeJson(path.join(DATA_DIR, 'einstellungen.json'), e); return send(res, 200, { ok: true });
   }
   if (p === '/api/update' && req.method === 'GET') return send(res, 200, updateInfo());
   if (p === '/api/update' && req.method === 'POST') {

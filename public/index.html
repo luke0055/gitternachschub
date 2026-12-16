@@ -959,7 +959,9 @@ const SCOPES=[['salesOrder:read','Auftragspositionen der letzten 12 Monate: Absa
 // Prüfbericht des letzten Abgleichs: was kam an, welche Felder (ohne Inhalte)
 function pruef(){const y=GN.sync||{};
  const zeile=x=>`<div class="scp"><code>${esc(x.name)}</code><span>${x.status===200||x.status==null?'':'HTTP '+x.status+' · '}${x.anzahl!=null?n0(x.anzahl)+' gelesen':''}${x.hinweis?' · '+esc(x.hinweis):''}${x.felder&&x.felder.length?`<details><summary class="m s">Felder</summary><span class="m s" style="word-break:break-all">${esc(x.felder.join(', '))}</span></details>`:''}</span><em class="${x.status&&x.status!==200?'need':''}">${x.status&&x.status!==200?'Fehler':'ok'}</em></div>`;
- return `<div class="fld"><b>Letzter Abgleich</b><span>${y.laeuft?'läuft gerade: '+esc(y.laeuft):y.zeit?new Date(y.zeit).toLocaleString('de-AT')+` · ${Math.round(y.dauer/60)} min · ${n0(y.aufrufe)} Abfragen`:'noch keiner'}<br>Diesen Monat ${n0(y.monat||0)} Abfragen · automatisch ${y.uhr==null?'aus':`${y.tage==='1-5'?'Mo–Fr':'Tage '+esc(y.tage)} um ${y.uhr} Uhr`} · Einkaufspreise und Lieferanten nur einmal pro Woche${y.fehler?`<br><b class="neg">${esc(y.fehler)}</b>`:''}${(y.hinweise||[]).length?'<br>'+y.hinweise.map(esc).join(' · '):''}</span></div>${(y.schritte||[]).map(zeile).join('')}
+ return `<div class="fld"><b>Letzter Abgleich</b><span>${y.laeuft?'läuft gerade: '+esc(y.laeuft):y.zeit?new Date(y.zeit).toLocaleString('de-AT')+` · ${Math.round(y.dauer/60)} min · ${n0(y.aufrufe)} Abfragen`:'noch keiner'}<br>Diesen Monat ${n0(y.monat||0)} Abfragen. Einkaufspreise, Lieferanten und Artikeldaten werden nur geholt, wenn sie älter als eine Woche sind.${y.fehler?`<br><b class="neg">${esc(y.fehler)}</b>`:''}${(y.hinweise||[]).length?'<br>'+y.hinweise.map(esc).join(' · '):''}</span></div>
+ <div class="fld"><b>Abfragen je Monat</b><span>${Object.entries(y.abfragen?.monate||{}).sort().reverse().slice(0,12).map(([m,n])=>`${m.slice(5)}/${m.slice(0,4)}: <b>${n0(n)}</b>`).join(' · ')||'noch keine'}${(y.abfragen?.laeufe||[]).length?`<details><summary class="m s">Letzte Abgleiche</summary><span class="m s">${y.abfragen.laeufe.map(l=>`${new Date(l.zeit).toLocaleString('de-AT',{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'})} · ${n0(l.aufrufe)} Abfragen · ${l.grund==='Knopf'?'von Hand':esc(l.grund||'')}${l.ok===false?' · Fehler':''}`).join('<br>')}</span></details>`:''}</span></div>
+ <div class="fld"><b>Automatisch abgleichen</b><span>Sonst nur über „Xentral abgleichen“. Jeder Abgleich zählt Abfragen.</span><select id="auto">${[['aus','nein, nur auf Knopfdruck'],['woche','jeden Montag um '+(y.uhr??5)+' Uhr'],['werktags','Mo–Fr um '+(y.uhr??5)+' Uhr']].map(([v,l])=>`<option value="${v}" ${y.auto===v?'selected':''}>${l}</option>`).join('')}</select></div>${(y.schritte||[]).map(zeile).join('')}
  <div class="fld"><b>Rechte des Tokens</b><span>${SCOPES.map(([c,t])=>`<code>${c}</code> ${t}`).join('<br>')}</span></div>`}
 // Updates
 function updBox(){const el=$('upd');if(!el)return;fetch('/api/update').then(r=>r.json()).then(u=>{if(!$('upd'))return;
@@ -993,7 +995,7 @@ function vSet(){
    <div class="fld"><b>Großauftrag ab</b><span>Vielfaches der üblichen Auftragsgröße (Median der Aufträge des Artikels).</span>${sel('o-gf',[3,4,5,8,10],o.gf,v=>v+'× üblich')}</div>
    <div class="fld"><b>Standard</b><span>Neue Großaufträge automatisch herausrechnen.</span>${sel('o-gauto',[1,0],o.gauto?1:0,v=>v?'herausrechnen':'mitrechnen')}</div>
   </div></div>
- <div class="setrow"><div><h2>So entsteht ein Vorschlag</h2><p>Für jeden Artikel, jede Nacht nach dem Xentral-Abgleich.</p></div>
+ <div class="setrow"><div><h2>So entsteht ein Vorschlag</h2><p>Für jeden Artikel, nach jedem Xentral-Abgleich.</p></div>
   <div class="panel" style="padding:16px 18px"><ol class="how">
    <li>Absatz bereinigen <span>Großaufträge aus den Monaten abziehen</span></li>
    <li>Bedarf bis Planungsende <span>letzte Monate: Ø je Monat × Tage bis Ende; Vorjahr: Summe derselben Tage im Vorjahr; Periode: Ø der Periode × Tage</span></li>
@@ -1001,7 +1003,7 @@ function vSet(){
    <li>Verfügbar <span>= Lager − in Aufträgen + unterwegs</span></li>
    <li>Menge <span>= Zielbestand − Verfügbar, mindestens Mindestmenge, auf VPE gerundet; Hinweis bei lohnender Staffel</span></li>
    <li>Dringlichkeit <span>kritisch, wenn es vor der Lieferzeit leer ist; bestellen, wenn es innerhalb Lieferzeit + Bestellrhythmus leer wird</span></li></ol></div></div>
- <div class="setrow"><div><h2>Xentral</h2><p>${GN.demo?'Kein Token eingetragen: GitterNachschub zeigt Beispieldaten. Token und Instanz stehen in der Datei <b>.env</b> am Server (XENTRAL_ID, XENTRAL_TOKEN), danach den Container neu starten.':'Abgleich jede Nacht und auf Knopfdruck. Gelesen werden Aufträge der letzten 12 Monate, offene Bestellungen, Artikel, Lager, Einkaufspreise und Lieferanten.'}</p>
+ <div class="setrow"><div><h2>Xentral</h2><p>${GN.demo?'Kein Token eingetragen: GitterNachschub zeigt Beispieldaten. Token und Instanz stehen in der Datei <b>.env</b> am Server (XENTRAL_ID, XENTRAL_TOKEN), danach den Container neu starten.':'Abgleich auf Knopfdruck oder automatisch (Einstellung rechts). Gelesen werden Aufträge der letzten 12 Monate, offene Bestellungen, Artikel, Lager, Einkaufspreise und Lieferanten.'}</p>
   ${GN.demo?'':`<p style="margin-top:14px"><button class="btn sm" id="sync">Jetzt abgleichen</button></p>`}</div>
   <div class="panel">${GN.demo?SCOPES.map(([c,t,k])=>`<div class="scp"><code>${c}</code><span>${t}</span><em class="${k==='nötig'?'need':''}">${k}</em></div>`).join(''):pruef()}</div></div>
  <div class="setrow"><div><h2>Updates</h2><p>Neue Versionen kommen von GitHub (Branch „stabil“). Vor jedem Update werden die Daten gesichert.</p></div><div class="panel" id="upd"><div class="fld"><span>Lade …</span></div></div></div>`;
@@ -1116,6 +1118,7 @@ document.addEventListener('click',e=>{
  if(t.id==='updcheck'||t.id==='updgo'){fetch('/api/update',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:t.id==='updgo'?'update':'check'})}).then(()=>{toast(t.id==='updgo'?'Update angefordert, dauert etwa eine Minute.':'Suche nach neuer Version …');setTimeout(updBox,4000)});return}
 });
 document.addEventListener('change',e=>{const t=e.target,d=t.dataset;
+ if(t.id==='auto'){GN.sync.auto=t.value;fetch('/api/einstellungen',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({auto:t.value})}).then(()=>toast('Gespeichert.'));return}
  if(d.q){S.qty[d.q]=Math.max(0,+t.value||0);if(S.qty[d.q]>0)S.off[d.q]=false;save();render();return}
  if(d.pz){S.pz[d.pz]=Math.max(0,+t.value||0);save();render();openArt(d.pz);return}
  if(d.lt){supOf(d.lt).lt=Math.max(1,+t.value||1);liefSpeichern(d.lt,{lt:supOf(d.lt).lt});render();toast('Gespeichert, Vorschläge neu berechnet.');return}
