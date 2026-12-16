@@ -63,7 +63,8 @@ In `/srv/gitternachschub/.env` eintragen:
 
 - `XENTRAL_ID` = der Teil vor `.xentral.biz`,
 - `XENTRAL_TOKEN` = ein eigener Personal Access Token aus Xentral mit diesen Rechten (alle nur lesen):
-  `salesOrder:read`, `product:read`, `productStock:read`, `purchasePrice:read`, `supplier:read`, `purchaseOrder:read`.
+  `salesOrder:read`, `product:read`, `productStock:read`, `purchasePrice:read`, `supplier:read`, `purchaseOrder:read`,
+  dazu `storageLocation:read` und `storageItem:read` (damit liest das Tool das Lager mit wenigen Abfragen statt je Artikel).
 
 Dann neu starten: `cd /srv/gitternachschub && docker compose up -d`. Ohne Token zeigt GitterNachschub Beispieldaten.
 

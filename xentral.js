@@ -22,6 +22,13 @@ function keysOf(o, depth = 1, pre = '') {
   return out.slice(0, 80);
 }
 
+// Einkaufspreis auf ein festes, kleines Format bringen (für den Zwischenspeicher)
+const ekForm = (e) => ({ supplier: { id: first(e, 'supplier.id', 'supplierId'), name: first(e, 'supplier.name') }, price: num(first(e, 'price', 'price.amount', 'purchasePrice')),
+  minimumQuantity: first(e, 'minimumQuantity', 'quantity', 'amountFrom', 'fromQuantity'), supplierProductNumber: first(e, 'supplierProductNumber', 'supplierArticleNumber', 'supplierNumber', 'orderNumber', 'productNumber'),
+  packagingUnit: first(e, 'packagingUnit', 'packageSize', 'vpe', 'orderUnit'), validFrom: first(e, 'validFrom'), validUntil: first(e, 'expiresAt', 'validUntil', 'validTo') });
+const prodForm = (d) => ({ nr: str(d.number), nm: str(d.name), grp: str(first(d, 'category.name', 'categories.0.name', 'productGroup.name', 'articleGroup.name', 'category')), eh: str(first(d, 'unit', 'unitOfMeasurement', 'measurements.unit')),
+  kg: num(first(d, 'measurements.weight', 'weight', 'netWeight', 'measurements.netWeight', 'measurements.weight.value')) || 0, sup: str(first(d, 'defaultSupplier.id', 'standardSupplier.id', 'supplier.id')),
+  lager: d.isStockItem ?? d.stockItem ?? d.isStock ?? null, inaktiv: !!(d.isDeactivated ?? d.deactivated ?? d.inactive), bom: !!(d.hasBillOfMaterials ?? d.isBillOfMaterials) });
 const STORNO = /cancel|storn|abgebrochen|deleted|gelöscht/i;
 const ERLEDIGT = /complet|abgeschlossen|erledigt|closed|cancel|storn|delivered|geliefert/i;
 const KEINE_WARE = /versand|fracht|transport|porto|verpackung|zuschlag|rabatt|gutschein|montage|dienstleistung/i;
@@ -99,8 +106,10 @@ async function abgleich({ url, token, heute = new Date(), lieferantenLT = {}, fo
   // Absatz je Artikel und Monat, Einzelaufträge für die Großauftrags-Erkennung
   const proArt = new Map(); // pid -> {pid, nr, nm, hist[12], auf:[{m,q,kunde,au}]}
   let storniert = 0;
+  const offenAuf = new Map();
   for (const o of auftraege) {
     if (STORNO.test(str(o.status))) { storniert++; continue; }
+    if (!ERLEDIGT.test(str(o.status))) for (const l of o.lineItems || []) { const pid = str(get(l, 'product.id')), q = num(first(l, 'quantity', 'amount')); if (pid && q > 0 && !l.parentLineItem) offenAuf.set(pid, (offenAuf.get(pid) || 0) + q); }
     const dd = new Date(String(o.documentDate ?? o.date ?? '').slice(0, 10));
     if (isNaN(dd)) continue;
     const m = ym(dd) - hm0; if (m < 0 || m > 11) continue; // laufender Monat zählt nicht (unvollständig)
@@ -156,41 +165,99 @@ async function abgleich({ url, token, heute = new Date(), lieferantenLT = {}, fo
   const artikel = [], lieferantIds = new Set(), pc = cache.produkte || {};
   const neuProd = {}, neuPreise = {}, neuLief = {};
   let ohneLager = 0, ohneEK = 0, i = 0, stockErr = null, ekErr = null, prodErr = null;
+  // Sammelabfragen statt je Artikel: Einkaufspreise als Liste, Lager über die Lagerplätze. Klappt es nicht, wird je Artikel gefragt.
+  const frischEK = (pid) => cache.preise?.[pid] && Date.now() - cache.preise[pid].t < 7 * 864e5;
+  let sammelEK = null;
+  if (pids.filter((pid) => !frischEK(pid)).length > 30) {
+    fortschritt('Einkaufspreise als Liste lesen');
+    const alle = new Map(); let ok = true, n = 0;
+    for (let page = 1; page <= 200; page++) {
+      const rr = await x.req(`/api/v1/purchasePrices?page[number]=${page}&page[size]=1000`);
+      if (!rr.ok) { ok = page > 1; if (page === 1) schritt('Einkaufspreise als Liste', rr, 0, null, 'nicht möglich, es wird je Artikel gefragt'); break; }
+      const d = listOf(rr.json); n += d.length;
+      if (page === 1) { if (!d.some((e) => first(e, 'product.id', 'productId', 'article.id') != null)) { ok = false; schritt('Einkaufspreise als Liste', rr, d.length, d[0], 'ohne Artikel-Bezug, es wird je Artikel gefragt'); break; } schritt('Einkaufspreise als Liste', rr, null, d[0]); }
+      for (const e of d) { const pid = str(first(e, 'product.id', 'productId', 'article.id')); if (!alle.has(pid)) alle.set(pid, []); alle.get(pid).push(e); }
+      if (d.length < 1000) break;
+    }
+    if (ok) { sammelEK = alle; schritte[schritte.length - 1].anzahl = n; }
+  }
+  // Artikel-Stammdaten als Liste (je 100 auf einmal), nur wenn sie eine Artikelgruppe mitliefern
+  const sammelProd = new Map();
+  const fehltProd = pids.filter((pid) => !(pc[pid] && Date.now() - pc[pid].t < 7 * 864e5));
+  if (fehltProd.length > 20) {
+    fortschritt('Artikel als Liste lesen');
+    for (let k = 0; k < fehltProd.length; k += 100) {
+      const teil = fehltProd.slice(k, k + 100);
+      const q = `perPage=100&filter[0][key]=id&filter[0][op]=in&` + teil.map((id) => `filter[0][value][]=${encodeURIComponent(id)}`).join('&');
+      const rr = await x.req(`/api/v3/products?${q}`);
+      const d = rr.ok ? listOf(rr.json) : [];
+      if (k === 0) {
+        const mitGruppe = d.some((e) => first(e, 'category.name', 'categories.0.name', 'productGroup.name', 'articleGroup.name'));
+        schritt('Artikel als Liste', rr, d.length, d[0], !rr.ok ? 'nicht möglich, es wird je Artikel gefragt' : mitGruppe ? `${Math.ceil(fehltProd.length / 100)} Abfragen statt ${fehltProd.length}` : 'ohne Artikelgruppe, es wird je Artikel gefragt');
+        if (!rr.ok || !mitGruppe) break;
+      }
+      for (const e of d) sammelProd.set(str(e.id), prodForm(e));
+    }
+  }
+  let sammelLager = null;
+  {
+    fortschritt('Lagerplätze zählen');
+    const wh = await x.req('/api/v1/warehouses?page[number]=1&page[size]=100');
+    const lagerListe = wh.ok ? listOf(wh.json) : [];
+    const plaetze = [];
+    for (const w of lagerListe) {
+      for (let page = 1; page <= 20; page++) {
+        const rl = await x.req(`/api/v1/warehouses/${encodeURIComponent(w.id)}/storageLocations?page[number]=${page}&page[size]=1000`);
+        if (!rl.ok) break; const d = listOf(rl.json); plaetze.push(...d.map((l) => [w.id, l.id])); if (d.length < 1000) break;
+      }
+    }
+    if (plaetze.length && plaetze.length < pids.length * 0.6) {
+      const menge = new Map(); let ok = true;
+      for (const [w, l] of plaetze) {
+        if (menge.size % 20 === 0) fortschritt(`Lager über ${plaetze.length} Lagerplätze lesen`);
+        const ri = await x.req(`/api/v2/warehouses/${encodeURIComponent(w)}/storageLocations/${encodeURIComponent(l)}/items`);
+        if (!ri.ok) { ok = false; schritt('Lager über Lagerplätze', ri, 0, null, 'nicht möglich (Rechte storageLocation:read / storageItem:read?), es wird je Artikel gefragt'); break; }
+        for (const it of listOf(ri.json)) { const pid = str(first(it, 'productId', 'product.id')); const q = num(first(it, 'quantity', 'amount')) || 0; if (pid) menge.set(pid, (menge.get(pid) || 0) + q); }
+      }
+      if (ok) { sammelLager = menge; schritt('Lager über Lagerplätze', { status: 200 }, plaetze.length, null, `${plaetze.length} Lagerplätze statt ${pids.length} Einzelabfragen; reserviert = offene Aufträge`); }
+    } else if (wh.ok) schritt('Lager über Lagerplätze', wh, plaetze.length, null, plaetze.length ? `${plaetze.length} Lagerplätze: Einzelabfrage je Artikel ist günstiger` : 'keine Lagerplätze lesbar, es wird je Artikel gefragt');
+  }
   for (const pid of pids) {
     i++; if (i % 10 === 1) fortschritt(`Artikel ${i} von ${pids.length}`);
-    let p = pc[pid] && Date.now() - pc[pid].t < 7 * 864e5 ? pc[pid].d : null;
+    let p = pc[pid] && Date.now() - pc[pid].t < 7 * 864e5 ? pc[pid].d : sammelProd.get(pid) || null;
     if (!p) {
       const rp = await x.req(`/api/v1/products/${encodeURIComponent(pid)}`);
       if (!rp.ok) { prodErr = prodErr || rp; }
       const d = rp.json?.data;
       if (d && !schritte.find((s) => s.name.startsWith('Artikel'))) schritt('Artikel (product:read)', rp, null, d);
-      p = d ? { nr: str(d.number), nm: str(d.name), grp: str(first(d, 'category.name', 'productGroup.name', 'articleGroup.name', 'category')), eh: str(first(d, 'unit', 'unitOfMeasurement', 'measurements.unit')),
-        kg: num(first(d, 'measurements.weight', 'weight', 'netWeight', 'measurements.netWeight')) || 0, sup: str(first(d, 'defaultSupplier.id', 'standardSupplier.id', 'supplier.id')),
-        lager: d.isStockItem ?? d.stockItem ?? d.isStock ?? null, inaktiv: !!(d.isDeactivated ?? d.deactivated ?? d.inactive), bom: !!d.hasBillOfMaterials } : null;
+      p = d ? prodForm(d) : null;
     }
     if (p) neuProd[pid] = { t: pc[pid]?.d === p ? pc[pid].t : Date.now(), d: p };
     const basis = proArt.get(pid) || { nr: p?.nr || '', nm: p?.nm || '', hist: Array(12).fill(0), auf: [] };
     const nm = p?.nm || basis.nm, nr = p?.nr || basis.nr;
     if (KEINE_WARE.test(nm) || p?.bom || p?.lager === false) continue; // Versand, Dienstleistung, Sets, nicht lagergeführt
     // Lager
-    const rs = await x.req(`/api/v1/products/${encodeURIComponent(pid)}/stocks`);
-    if (!rs.ok) stockErr = stockErr || rs;
-    const st = rs.json?.data ?? null;
-    if (st && !schritte.find((s) => s.name.startsWith('Lager'))) schritt('Lagerbestand (productStock:read)', rs, null, st);
-    const t = st?.totals || st || {};
-    const lager = num(first(t, 'physical', 'stock', 'quantity')) ?? null;
-    const res = num(first(t, 'reserved', 'openSalesOrders')) ?? 0;
+    let lager, res;
+    if (sammelLager) { lager = sammelLager.get(pid) || 0; res = offenAuf.get(pid) || 0; }
+    else {
+      const rs = await x.req(`/api/v1/products/${encodeURIComponent(pid)}/stocks`);
+      if (!rs.ok) stockErr = stockErr || rs;
+      const st = rs.json?.data ?? null;
+      if (st && !schritte.find((s) => s.name.startsWith('Lagerbestand'))) schritt('Lagerbestand (productStock:read)', rs, null, st);
+      const t = st?.totals || st || {};
+      lager = num(first(t, 'physical', 'stock', 'quantity')) ?? null;
+      res = num(first(t, 'reserved', 'openSalesOrders')) ?? 0;
+    }
     if (lager == null) ohneLager++;
     // Einkaufspreise
     const ek = cache.preise?.[pid];
     let el;
     if (ek && Date.now() - ek.t < 7 * 864e5) el = ek.d;
+    else if (sammelEK) { el = (sammelEK.get(pid) || []).map(ekForm); neuPreise[pid] = { t: Date.now(), d: el }; }
     else {
       const re = await x.req(`/api/v1/products/${encodeURIComponent(pid)}/purchasePrices`);
       if (!re.ok) ekErr = ekErr || re;
-      el = listOf(re.json).map((e) => ({ supplier: { id: first(e, 'supplier.id', 'supplierId'), name: first(e, 'supplier.name') }, price: num(first(e, 'price', 'price.amount', 'purchasePrice')),
-        minimumQuantity: first(e, 'minimumQuantity', 'quantity', 'amountFrom', 'fromQuantity'), supplierProductNumber: first(e, 'supplierProductNumber', 'supplierArticleNumber', 'supplierNumber', 'orderNumber', 'productNumber'),
-        packagingUnit: first(e, 'packagingUnit', 'packageSize', 'vpe', 'orderUnit'), validFrom: first(e, 'validFrom'), validUntil: first(e, 'expiresAt', 'validUntil', 'validTo'), _keys: undefined }));
+      el = listOf(re.json).map(ekForm);
       if (re.ok && listOf(re.json)[0] && !schritte.find((s) => s.name.startsWith('Einkaufspreise'))) schritt('Einkaufspreise (purchasePrice:read)', re, null, listOf(re.json)[0]);
       if (re.ok) neuPreise[pid] = { t: Date.now(), d: el };
     }
