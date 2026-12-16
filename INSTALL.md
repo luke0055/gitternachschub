@@ -68,7 +68,7 @@ In `/srv/gitternachschub/.env` eintragen:
 
 Dann neu starten: `cd /srv/gitternachschub && docker compose up -d`. Ohne Token zeigt GitterNachschub Beispieldaten.
 
-Der erste Abgleich startet von selbst und dauert je nach Artikelzahl einige Minuten (Stand oben in der grauen Zeile). Danach nur auf Knopfdruck („Xentral abgleichen“). Automatisch (jeden Montag oder Mo–Fr um `SYNC_UHR`) lässt es sich unter Einstellungen → Xentral einschalten.
+Den ersten Abgleich startet man mit „Xentral abgleichen“ (vorher am besten „Verbindung prüfen“ unter Einstellungen → Xentral); er dauert je nach Artikelzahl einige Minuten (Stand oben in der grauen Zeile). Danach nur auf Knopfdruck („Xentral abgleichen“). Automatisch (jeden Montag oder Mo–Fr um `SYNC_UHR`) lässt es sich unter Einstellungen → Xentral einschalten.
 Was angekommen ist, steht unter **Einstellungen → Xentral** (je Schritt: gelesen, Fehler, Feldnamen ohne Inhalte).
 
 ## 5. Öffnen und einstellen

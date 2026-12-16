@@ -55,8 +55,6 @@ async function starteAbgleich(grund) {
   return true;
 }
 if (!DEMO) {
-  const x = readJson(F.xentral, null);
-  if (!x?.zeit) setTimeout(() => starteAbgleich('erster Start'), 3000);
   if (SYNC_UHR != null && Number.isFinite(SYNC_UHR)) {
     let zuletzt = '';
     setInterval(() => { const d = new Date(); const tag = d.toISOString().slice(0, 10); const wt = d.getDay() || 7, au = AUTO(); if (d.getHours() === SYNC_UHR && zuletzt !== tag && (au === 'werktags' ? wt <= 5 : au === 'woche' ? wt === 1 : false)) { zuletzt = tag; starteAbgleich('täglich'); } }, 60e3);
