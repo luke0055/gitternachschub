@@ -190,7 +190,27 @@ async function abgleich({ url, token, heute = new Date(), lieferantenLT = {}, fo
   // Artikel-Stammdaten als Liste (je 100 auf einmal), nur wenn sie eine Artikelgruppe mitliefern
   const sammelProd = new Map();
   const fehltProd = pids.filter((pid) => !(pc[pid] && Date.now() - pc[pid].t < 7 * 864e5));
+  let v1ok = false;
   if (fehltProd.length > 20) {
+    // Zuerst v1-Liste: liefert category.id/name (v3 kennt die Kategorie bei IBS nicht). Alle Artikel, 100 je Seite.
+    const brauch = new Set(fehltProd); let gesamt = 0, r1 = null, e1 = null, ps1 = 100;
+    for (let page = 1; page <= 200; page++) {
+      fortschritt(`Artikel als Liste lesen (Seite ${page})`);
+      let rr = await x.req(`/api/v1/products?page[number]=${page}&page[size]=${ps1}`);
+      if (!rr.ok && page === 1) { ps1 = 50; rr = await x.req(`/api/v1/products?page[number]=1&page[size]=50`); }
+      if (!rr.ok) { if (page === 1) schritt('Artikel als Liste (v1)', rr, 0, null, 'nicht möglich, es wird die v3-Liste versucht'); break; }
+      const d = listOf(rr.json);
+      if (page === 1) { r1 = rr; e1 = d[0]; if (!d.some((e) => e.category)) { schritt('Artikel als Liste (v1)', rr, d.length, d[0], 'ohne Kategorie, es wird die v3-Liste versucht'); break; } v1ok = true; }
+      gesamt += d.length;
+      for (const e of d) { const id = str(e.id); if (brauch.has(id)) sammelProd.set(id, prodForm(e)); }
+      if (d.length < ps1) break;
+    }
+    if (v1ok) {
+      let n = 0; for (const p of sammelProd.values()) { if (p.grp) n++; else p.grp = 'ohne Artikelgruppe'; delete p.kat; }
+      schritt('Artikel als Liste (v1, mit Artikelgruppe)', r1, gesamt, e1, `${Math.ceil(gesamt / ps1)} Abfragen für alle Artikel, ${n} von ${sammelProd.size} benötigten mit Gruppe`);
+    }
+  }
+  if (fehltProd.length > 20 && !v1ok) {
     fortschritt('Artikel als Liste lesen');
     let inc = '&include=categories';
     for (let k = 0; k < fehltProd.length; k += 100) {
@@ -204,7 +224,7 @@ async function abgleich({ url, token, heute = new Date(), lieferantenLT = {}, fo
     }
     // Artikelgruppe: die v3-Liste kennt sie nicht. Darum je Kategorie die Artikel holen (wenige Abfragen), sonst je Artikel (v1).
     const mitKat = [...sammelProd.values()].filter((p) => p.kat);
-    if (mitKat.length) {
+    if (v1ok) { /* Gruppe schon aus v1 */ } else if (mitKat.length) {
       // Kategorien kamen mit der Artikel-Liste: nur noch Namen und Eltern holen (1 Abfrage)
       fortschritt('Artikelgruppen lesen');
       const rk = await x.req('/api/v1/productsCategories');
@@ -247,28 +267,29 @@ async function abgleich({ url, token, heute = new Date(), lieferantenLT = {}, fo
   let sammelLager = null;
   {
     fortschritt('Lagerplätze zählen');
-    const wh = await x.req('/api/v1/warehouses?page[number]=1&page[size]=100');
+    const wh = await x.req('/api/v1/warehouses?page[number]=1&page[size]=10');
     const lagerListe = wh.ok ? listOf(wh.json) : [];
     const plaetze = [];
     for (const w of lagerListe) {
       for (let page = 1; page <= 20; page++) {
-        let rl = await x.req(`/api/v1/warehouses/${encodeURIComponent(w.id)}/storageLocations?page[number]=${page}&page[size]=50`);
-        if (!rl.ok && page === 1) rl = await x.req(`/api/v1/warehouses/${encodeURIComponent(w.id)}/storageLocations`);
-        if (!rl.ok) break; const d = listOf(rl.json); plaetze.push(...d.map((l) => [w.id, l.id])); if (d.length < 50) break;
+        const rl = await x.req(`/api/v1/warehouses/${encodeURIComponent(w.id)}/storageLocations?page[number]=${page}&page[size]=10`);
+        if (!rl.ok) { schritt('Lagerplätze', rl, 0, null, 'nicht lesbar'); break; } const d = listOf(rl.json); plaetze.push(...d.map((l) => [w.id, l.id])); if (d.length < 10) break;
       }
     }
     if (plaetze.length && plaetze.length < pids.length * 0.6) {
-      const menge = new Map(); let ok = true;
+      const menge = new Map(); let ok = true, gs = 50;
       for (const [w, l] of plaetze) {
         if (menge.size % 20 === 0) fortschritt(`Lager über ${plaetze.length} Lagerplätze lesen`);
         for (let page = 1; page <= 200; page++) {
           fortschritt(`Lager lesen (Lagerplatz ${plaetze.indexOf(plaetze.find((p) => p[1] === l)) + 1} von ${plaetze.length}, Seite ${page})`);
-          const ri = await x.req(`/api/v2/warehouses/${encodeURIComponent(w)}/storageLocations/${encodeURIComponent(l)}/items?page[number]=${page}&page[size]=50`);
-          if (!ri.ok) { ok = false; schritt('Lager über Lagerplätze', ri, 0, null, 'nicht möglich (Rechte storageLocation:read / storageItem:read?), es wird je Artikel gefragt'); break; }
+          let ri = await x.req(`/api/v2/warehouses/${encodeURIComponent(w)}/storageLocations/${encodeURIComponent(l)}/items?page[number]=${page}&page[size]=${gs}`);
+          for (const kl of [50, 10]) if (!ri.ok && page === 1 && gs > kl) { gs = kl; ri = await x.req(`/api/v2/warehouses/${encodeURIComponent(w)}/storageLocations/${encodeURIComponent(l)}/items?page[number]=1&page[size]=${gs}`); }
+          if (!ri.ok && page > 1) { await sleep(2000); ri = await x.req(`/api/v2/warehouses/${encodeURIComponent(w)}/storageLocations/${encodeURIComponent(l)}/items?page[number]=${page}&page[size]=${gs}`); }
+          if (!ri.ok) { ok = false; schritt('Lager über Lagerplätze', ri, 0, null, `Seite ${page} nicht lesbar, es wird je Artikel gefragt`); break; }
           const d = listOf(ri.json);
           if (page === 1 && d.length && !d.some((it) => first(it, 'productId', 'product.id', 'product') != null)) { ok = false; schritt('Lager über Lagerplätze', ri, d.length, d[0], 'Bestand ohne Artikel-Bezug, es wird je Artikel gefragt'); break; }
           for (const it of d) { const pid = str(first(it, 'productId', 'product.id', 'product')); const q = num(first(it, 'quantity', 'amount', 'stock', 'physical')) || 0; if (pid) menge.set(pid, (menge.get(pid) || 0) + q); }
-          if (d.length < 50) break;
+          if (d.length < gs) break;
         }
         if (!ok) break;
       }
@@ -392,7 +413,7 @@ async function pruefen({ url, token }) {
   }
   await probe('Artikel als Liste (v3, ohne Filter)', '/api/v3/products?perPage=5');
   const pk = await probe('Kategorien (v1)', '/api/v1/productsCategories');
-  if (pk.d.length) await probe('Artikel mit irgendeiner Kategorie (v3)', `/api/v3/products?perPage=5&filter[0][key]=categories.id&filter[0][op]=in&` + pk.d.map((c) => `filter[0][value][]=${encodeURIComponent(c.id)}`).join('&'));
+  await probe('Artikel als Liste (v1, mit Artikelgruppe)', '/api/v1/products?page[number]=1&page[size]=10');
   const wh = await probe('Lager (Warehouses)', '/api/v1/warehouses?page[number]=1&page[size]=50');
   const w = wh.d[0]?.id;
   if (w != null) {
