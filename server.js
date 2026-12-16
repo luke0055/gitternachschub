@@ -92,7 +92,7 @@ function daten() {
   const supIds = new Set(sup.map((s) => s.id));
   const bestellungen = (x.bestellungen || []).map((b) => ({ ...b, sup: supIds.has(b.supNr) ? b.supNr : '', pos: b.pos.map(([pid, q]) => [nrOf.get(pid) || pid, q]).filter(([nr]) => art.some((a) => a.nr === nr)) }));
   return { version: VERSION, demo: DEMO, heute: new Date().toISOString(), art, sup, bestellungen,
-    sync: DEMO ? null : { zeit: x.zeit || '', fehler: x.fehler || '', fehlerZeit: x.fehlerZeit || '', hinweise: x.hinweise || [], schritte: x.schritte || [], aufrufe: x.aufrufe || 0, dauer: x.dauer || 0, monat: abfragen().monate[new Date().toISOString().slice(0, 7)] || 0, abfragen: (() => { const z = abfragen(); return { monate: z.monate, laeufe: z.laeufe.slice(-30).reverse() }; })(), auto: AUTO(), max: MAXA(), uhr: SYNC_UHR, pruefung: readJson(path.join(DATA_DIR, 'pruefung.json'), null), laeuft: lauf ? laufText() : '' },
+    sync: DEMO ? null : { zeit: x.zeit || '', teile: x.teile || [], fehler: x.fehler || '', fehlerZeit: x.fehlerZeit || '', hinweise: x.hinweise || [], schritte: x.schritte || [], aufrufe: x.aufrufe || 0, dauer: x.dauer || 0, monat: abfragen().monate[new Date().toISOString().slice(0, 7)] || 0, abfragen: (() => { const z = abfragen(); return { monate: z.monate, laeufe: z.laeufe.slice(-30).reverse() }; })(), auto: AUTO(), max: MAXA(), uhr: SYNC_UHR, pruefung: readJson(path.join(DATA_DIR, 'pruefung.json'), null), laeuft: lauf ? laufText() : '' },
     zustand: readJson(F.zustand, null), demoVg: DEMO ? DEMO_VG : null };
 }
 

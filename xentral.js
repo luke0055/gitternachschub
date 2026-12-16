@@ -66,6 +66,7 @@ async function abgleich({ url, token, heute = new Date(), lieferantenLT = {}, fo
   const x = new Xentral({ url, token }); x.abbruch = abbruch; x.max = maxAbfragen; x.onCall = onCall;
 
   const schritte = [];
+  const teile = []; let teilMark = 0; const teil = (name) => { teile.push({ name, n: x.calls - teilMark }); teilMark = x.calls; };
   const schritt = (name, r, n, sample, hinweis) => schritte.push({ name, status: r?.status ?? null, anzahl: n ?? null, felder: sample ? keysOf(sample, 2) : [], hinweis: hinweis || '' });
   const hm0 = ym(heute) - 12; // erster Absatz-Monat (vor 12 Monaten), Index 0
   const von = new Date(heute.getFullYear(), heute.getMonth() - 12, 1);
@@ -132,6 +133,7 @@ async function abgleich({ url, token, heute = new Date(), lieferantenLT = {}, fo
     for (const [pid, q] of jeArt) { const a = proArt.get(pid); a.hist[m] += q; a.auf.push({ m, q, kunde, au }); }
   }
 
+  teil('Aufträge');
   // 2) offene Bestellungen beim Lieferanten (unterwegs)
   fortschritt('Bestellungen lesen');
   const bestellt = new Map(), bestellungen = [];
@@ -166,6 +168,7 @@ async function abgleich({ url, token, heute = new Date(), lieferantenLT = {}, fo
   }
   if (schritte.find((s) => s.name.startsWith('Bestellungen'))) schritte.find((s) => s.name.startsWith('Bestellungen')).anzahl = bestellungen.length;
 
+  teil('Bestellungen');
   // 3) Artikel: Stammdaten, Lagerbestand, Einkaufspreise – nur Artikel mit Absatz oder offener Bestellung
   const pids = [...new Set([...proArt.keys(), ...bestellt.keys()])];
   const artikel = [], lieferantIds = new Set(), pc = cache.produkte || {};
@@ -190,6 +193,7 @@ async function abgleich({ url, token, heute = new Date(), lieferantenLT = {}, fo
     if (!gr) { ok = false; schritt('Einkaufspreise als Liste', { status: 400 }, 0, null, 'keine Seitengröße angenommen, es wird je Artikel gefragt'); }
     if (ok) { sammelEK = alle; schritte[schritte.length - 1].anzahl = n; }
   }
+  teil('Einkaufspreise');
   // Artikel-Stammdaten als Liste (je 100 auf einmal), nur wenn sie eine Artikelgruppe mitliefern
   const sammelProd = new Map();
   const fehltProd = pids.filter((pid) => !(pc[pid] && Date.now() - pc[pid].t < 7 * 864e5));
@@ -267,6 +271,7 @@ async function abgleich({ url, token, heute = new Date(), lieferantenLT = {}, fo
       else for (const [pid, p] of sammelProd) if (!p.grp) sammelProd.delete(pid); // dann v1 je Artikel
     }
   }
+  teil('Artikel und Artikelgruppen');
   let sammelLager = null;
   {
     fortschritt('Lagerplätze zählen');
@@ -299,6 +304,7 @@ async function abgleich({ url, token, heute = new Date(), lieferantenLT = {}, fo
       if (ok) { sammelLager = menge; schritt('Lager über Lagerplätze', { status: 200 }, menge.size, null, `${plaetze.length} Lagerplatz/-plätze seitenweise statt ${pids.length} Einzelabfragen; reserviert = offene Aufträge`); }
     } else if (wh.ok) schritt('Lager über Lagerplätze', wh, plaetze.length, null, plaetze.length ? `${plaetze.length} Lagerplätze: Einzelabfrage je Artikel ist günstiger` : 'keine Lagerplätze lesbar, es wird je Artikel gefragt');
   }
+  teil('Lager');
   for (const pid of pids) {
     i++; fortschritt(`Artikel ${i} von ${pids.length}${sammelLager ? ', Lager über Lagerplätze' : ''}${sammelEK ? ', Preise als Liste' : ''}`);
     let p = pc[pid] && Date.now() - pc[pid].t < 7 * 864e5 ? pc[pid].d : sammelProd.get(pid) || null;
@@ -361,6 +367,7 @@ async function abgleich({ url, token, heute = new Date(), lieferantenLT = {}, fo
   if (stockErr && !schritte.find((s) => s.name.startsWith('Lager'))) schritt('Lagerbestand (productStock:read)', stockErr, 0, null, 'Lager nicht lesbar (Recht productStock:read?): Lager zählt als 0');
   if (ekErr && !schritte.find((s) => s.name.startsWith('Einkaufspreise'))) schritt('Einkaufspreise (purchasePrice:read)', ekErr, 0, null, 'Einkaufspreise nicht lesbar (Recht purchasePrice:read?)');
 
+  teil('je Artikel (Lager/Preise/Stammdaten einzeln)');
   // 4) Lieferanten
   fortschritt('Lieferanten lesen');
   const lieferanten = [];
@@ -382,10 +389,11 @@ async function abgleich({ url, token, heute = new Date(), lieferantenLT = {}, fo
       mov: num(first(d || {}, 'minimumOrderValue', 'financials.minimumOrderValue')) || null });
   }
   if (supErr && !supSample) schritt('Lieferanten (supplier:read)', supErr, 0, null, 'Lieferanten nicht lesbar (Recht supplier:read?): nur Nummern sichtbar');
+  teil('Lieferanten');
   if (artikel.some((a) => a.offers[0].sup === '_ohne')) lieferanten.push({ id: '_ohne', nm: 'ohne Lieferant', mail: '', ap: '', lt: null, mov: null });
 
   return {
-    artikel, lieferanten, bestellungen, schritte, aufrufe: x.calls,
+    artikel, lieferanten, bestellungen, schritte, teile, aufrufe: x.calls,
     hinweise: [storniert ? `${storniert} stornierte Aufträge nicht gezählt` : '', ohneLager ? `${ohneLager} Artikel ohne Lagerbestand aus Xentral` : '', ohneEK ? `${ohneEK} Artikel ohne Einkaufspreis (Lieferant fehlt)` : ''].filter(Boolean),
     cache: { positionen: neuCache, produkte: neuProd, preise: neuPreise, lieferanten: neuLief, kategorien: kategorienNeu },
   };
