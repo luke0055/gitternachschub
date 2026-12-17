@@ -1,6 +1,6 @@
 #!/bin/bash
 # Neue, leere GitterNachschub-Installation. Als normaler Benutzer (Gruppe docker) im geklonten Ordner starten;
-# für den Update-Dienst wird einmal nach dem sudo-Passwort gefragt.
+# Update-Dienst: ohne sudo über die eigene crontab (--cron, Standard wenn kein sudo), sonst systemd (--systemd).
 set -euo pipefail
 DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 cd "$DIR"
@@ -18,8 +18,8 @@ if git fetch --quiet origin "+refs/heads/stabil:refs/remotes/origin/stabil" 2>/d
   git checkout -q -B stabil origin/stabil
 fi
 $DC up -d --build
-sudo "$DIR/deploy/install-host.sh"
+if [ "${1:-}" = "--cron" ] || ! sudo -n true 2>/dev/null && [ "${1:-}" != "--systemd" ]; then "$DIR/deploy/install-cron.sh"; else sudo "$DIR/deploy/install-host.sh"; fi
 PORT=$(grep -E '^GN_PORT=' .env | cut -d= -f2)
 echo
 echo "GitterNachschub läuft: http://$(hostname -I | awk '{print $1}'):${PORT:-8500}"
-echo "Keine Anmeldung nötig. Passwort bei Bedarf in $DIR/.env (APP_PASSWORD) setzen und neu starten."
+echo "Noch ohne Anmeldung: in Einstellungen → Benutzer zuerst sich selbst anlegen (wird Admin)."
